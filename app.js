@@ -1,0 +1,517 @@
+const VERSION = '2.0.0';
+const PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/';
+const DEFAULT_MODEL = 'gemini-flash-latest';
+
+/* ---------- helpers ---------- */
+const $ = s => document.querySelector(s);
+const $$ = s => [...document.querySelectorAll(s)];
+const esc = v => String(v ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const pad = n => String(n).padStart(2, '0');
+const todayStr = () => { const d = new Date(); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
+const parseD = s => { if (!/^\d{4}-\d{2}-\d{2}$/.test(s || '')) return null; const [y, m, d] = s.split('-').map(Number); return new Date(y, m - 1, d); };
+const daysTo = s => { const d = parseD(s); if (!d) return null; return Math.round((d - parseD(todayStr())) / 864e5); };
+const fmtD = s => { const d = parseD(s); return d ? d.getDate() + '/' + (d.getMonth() + 1) : '—'; };
+// Arabic number agreement
+const days = k => k === 1 ? 'يوم واحد' : k === 2 ? 'يومين' : k <= 10 ? k + ' أيام' : k + ' يوماً';
+const nBills = n => n === 1 ? 'بوليصة واحدة' : n === 2 ? 'بوليصتان' : n <= 10 ? n + ' بوالص' : n + ' بوليصة';
+const v2 = (n, one, two) => n === 2 ? two : one;
+const newId = () => 'b' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+const clean = o => JSON.parse(JSON.stringify(o));
+const toast = m => { const t = $('#toast'); t.textContent = m; t.classList.add('on'); clearTimeout(t._h); t._h = setTimeout(() => t.classList.remove('on'), 3200); };
+const show = id => { $(id).hidden = false; document.body.style.overflow = 'hidden'; };
+const hide = id => { $(id).hidden = true; if ($$('.ov:not([hidden])').length === 0) document.body.style.overflow = ''; };
+const blobToB64 = b => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result).split(',')[1]); r.onerror = no; r.readAsDataURL(b); });
+const blobToURL = b => new Promise((ok, no) => { const r = new FileReader(); r.onload = () => ok(String(r.result)); r.onerror = no; r.readAsDataURL(b); });
+const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { } };
+
+let bills = [], filter = 'active', editing = null, store = null, settings = {}, syncState = 'load';
+const userName = () => (settings.name || '').trim();
+const ya = () => userName() ? ' يا ' + userName() : '';
+
+/* ---------- store: Google Sheet through Apps Script ---------- */
+// Every change shows on screen at once, is kept on the phone, and is sent to the sheet in the background.
+// The private link carries the script address and the secret key after "#", so they never reach any server log.
+// They stay in the address, so "Add to Home Screen" keeps them too.
+function readCfg() {
+  const h = new URLSearchParams(location.hash.slice(1));
+  if (h.get('u') && h.get('k')) lsSet('dafter-cfg', JSON.stringify({ u: h.get('u'), k: h.get('k') }));
+  try { return JSON.parse(lsGet('dafter-cfg') || 'null'); } catch (e) { return null; }
+}
+const CFG = readCfg();
+function sheetStore() {
+  const run = async (fn, ...a) => {
+    const r = await fetch(CFG.u, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: fn.replace(/^api_/, ''), k: CFG.k, a }) });
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    if (j.err) { if (j.err === 'الرابط غير صحيح') badLink(); throw new Error(j.err); }
+    return j.v;
+  };
+  const QK = 'dafter-queue', CK = 'dafter-cache';
+  let cb = null, local = [], queue = [], busy = false, online = true;
+  try { local = JSON.parse(lsGet(CK) || '[]'); queue = JSON.parse(lsGet(QK) || '[]'); } catch (e) { }
+  const save = () => { lsSet(CK, JSON.stringify(local)); lsSet(QK, JSON.stringify(queue)); };
+  const emit = () => cb && !gone() && cb(local, { pending: queue.length > 0, offline: !online });
+  const s = { kind: 'sheet', sheetUrl: '' };
+  let firstSettings;
+  const settingsReady = new Promise(r => { firstSettings = r; });
+  async function flush() {
+    if (busy || !queue.length) return;
+    busy = true;
+    try {
+      while (queue.length) { const [fn, arg] = queue[0]; await run(fn, arg); queue.shift(); save(); online = true; emit(); }
+    } catch (e) { console.error(e); online = false; emit(); setTimeout(flush, 15000); }
+    finally { busy = false; }
+  }
+  async function refresh() {
+    try {
+      const r = await run('api_list'); online = true; s.sheetUrl = r.sheetUrl || '';
+      firstSettings(r.settings || {});
+      if (!queue.length) { local = r.bills; save(); }
+      emit(); return r;
+    } catch (e) { console.error(e); online = false; firstSettings(JSON.parse(lsGet('dafter-settings') || '{}')); emit(); }
+  }
+  const enqueue = (fn, arg) => { queue.push([fn, arg]); save(); emit(); flush(); };
+  s.listen = f => {
+    cb = f; emit(); refresh().then(flush);
+    setInterval(() => { if (!document.hidden) { flush(); if (!queue.length) refresh(); } }, 60000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) { flush(); if (!queue.length) refresh(); } });
+    addEventListener('online', () => { flush(); });
+  };
+  s.put = b => { const i = local.findIndex(x => x.id === b.id); if (i < 0) local.push(b); else local[i] = b; enqueue('api_put', clean(b)); };
+  s.del = id => { local = local.filter(b => b.id !== id); enqueue('api_del', id); };
+  s.putFile = pages => run('api_putFile', pages);          // returns the Drive file ids
+  s.getFile = ids => run('api_getFile', ids);
+  s.delFile = ids => { if (ids) enqueue('api_delFile', ids); };
+  s.getSettings = () => settingsReady;
+  s.setSettings = v => { lsSet('dafter-settings', JSON.stringify(v)); enqueue('api_setSettings', clean(v)); };
+  return s;
+}
+
+/* ---------- filters ---------- */
+const open = b => b.delivery !== 'delivered';
+const isStale = b => !b.lastTracked || -daysTo(b.lastTracked) > 2;
+const tests = {
+  active: open,
+  stale: b => open(b) && isStale(b) && !(daysTo(b.eta) !== null && daysTo(b.eta) < 0),
+  week: b => { const n = daysTo(b.eta); return open(b) && n !== null && n >= 0 && n <= 7; },
+  arrived: b => { const n = daysTo(b.eta); return open(b) && n !== null && n < 0; },
+  arrnodo: b => { const n = daysTo(b.eta); return open(b) && n !== null && n <= 0 && (b.delivery || 'none') === 'none'; },
+  collect: b => open(b) && b.freight === 'collect' && !b.freightPaid,
+  nodo: b => open(b) && (b.delivery || 'none') === 'none',
+  done: b => !open(b),
+  all: () => true,
+};
+const TITLES = { active: 'البوالص الجارية', stale: 'تحتاج إلى متابعة موعد الوصول', week: 'تصل خلال ٧ أيام', arrived: 'وصلت', arrnodo: 'وصلت ولم يصدر إذن التسليم',
+  collect: 'ناولون يُدفع عند الوصول ولم يُدفع بعد', nodo: 'لم يصدر إذن التسليم', done: 'تم استلامها', all: 'كل البوالص' };
+
+/* ---------- guidance ---------- */
+const amountTxt = b => b.freightAmount ? ' (' + b.freightAmount + ' ' + (b.currency || '') + ')' : '';
+function nextStep(b) {
+  if (!open(b)) return '';
+  const n = daysTo(b.eta);
+  if (n === null) return 'أضف تاريخ الوصول المتوقع، أو اضغط «متابعة» لمعرفته من موقع الشركة.';
+  if (n > 0) {
+    if (!b.lastTracked) return 'تأكّد من موعد الوصول من موقع شركة الشحن: اضغط «متابعة» في الأسفل.';
+    if (isStale(b)) return 'تابع موعد وصول الباخرة، فقد مضى أكثر من يومين على آخر متابعة.';
+    const when = 'تصل الباخرة ' + (n === 1 ? 'غداً' : 'بعد ' + days(n)) + '.';
+    return b.freight === 'collect' && !b.freightPaid ? when + ' جهّز الناولون' + amountTxt(b) + ' قبل وصولها.' : 'لا شيء مطلوب الآن. ' + when;
+  }
+  if (b.freight === 'collect' && !b.freightPaid) return 'ادفع الناولون' + amountTxt(b) + '، ثم اطلب إذن التسليم.';
+  if ((b.delivery || 'none') === 'none') return 'اطلب إذن التسليم من الوكيل الملاحي.';
+  return 'استلم البضاعة، ثم افتح البوليصة واختر «تم استلام البضاعة».';
+}
+function renderToday() {
+  const box = $('#today');
+  if (!bills.length) { box.hidden = true; return; }
+  const items = [];
+  const st = bills.filter(tests.stale).length, an = bills.filter(tests.arrnodo).length, co = bills.filter(tests.collect).length;
+  if (an) items.push(['arrnodo', `${nBills(an)} ${v2(an, 'وصلت', 'وصلتا')} ولم يصدر إذن التسليم`]);
+  if (co) items.push(['collect', `${nBills(co)} ${v2(co, 'تحتاج', 'تحتاجان')} إلى دفع الناولون`]);
+  if (st) items.push(['stale', `${nBills(st)} ${v2(st, 'تحتاج', 'تحتاجان')} إلى متابعة موعد الوصول`]);
+  box.hidden = false;
+  box.innerHTML = '<h2>المطلوب اليوم</h2>' + (items.length
+    ? items.map(([f, t]) => `<button class="todo" data-todo="${f}"><span>${esc(t)}</span><span class="arr">عرض ←</span></button>`).join('')
+    : '<p class="calm">لا يوجد شيء عاجل اليوم. كل شيء على ما يرام ✓</p>');
+}
+
+/* ---------- list ---------- */
+function render() {
+  $('#s-week').textContent = bills.filter(tests.week).length;
+  $('#s-collect').textContent = bills.filter(tests.collect).length;
+  $('#s-nodo').textContent = bills.filter(tests.nodo).length;
+  $$('[data-f]').forEach(b => b.setAttribute('aria-pressed', b.dataset.f === filter));
+  renderToday();
+  const q = $('#q').value.trim().toLowerCase();
+  let rows = q ? bills.filter(b => ['bl', 'vessel', 'consignee', 'shipper', 'containers', 'goods', 'line', 'notes', 'voyage', 'phone'].some(k => String(b[k] || '').toLowerCase().includes(q)))
+    : bills.filter(tests[filter]);
+  rows.sort((a, b) => (a.eta || '9999').localeCompare(b.eta || '9999'));
+  $('#count').textContent = q ? `نتائج البحث: ${rows.length}` : `${TITLES[filter]}: ${rows.length}`;
+  if (!rows.length) {
+    $('#list').innerHTML = bills.length
+      ? `<div class="empty">${q ? 'لم نجد بوليصة بهذا البحث. تأكّد من الرقم أو الاسم.' : 'لا توجد بوالص في هذا القسم.'}</div>`
+      : `<div class="empty">أهلاً بك${esc(ya())}.<br>لا توجد بوالص بعد.<br>اضغط على الزر البرتقالي <b>«إضافة بوليصة»</b> في الأسفل،<br>ثم صوّر البوليصة أو اختر ملف PDF.</div>`;
+    return;
+  }
+  $('#list').innerHTML = rows.map(b => {
+    const n = daysTo(b.eta); let cls = '', big = '—', small = 'بلا تاريخ';
+    if (!open(b)) { cls = 'in'; big = '✓'; small = 'تم الاستلام'; }
+    else if (n !== null) {
+      small = fmtD(b.eta);
+      if (n < 0) { cls = 'in'; big = 'وصلت'; small = 'منذ ' + days(-n); }
+      else if (n === 0) { cls = 'soon'; big = 'اليوم'; }
+      else if (n === 1) { cls = 'soon'; big = 'غداً'; }
+      else { cls = n <= 7 ? 'soon' : ''; big = 'بعد ' + days(n); }
+    }
+    const fr = b.freight === 'prepaid' ? '<span class="tag ok">ناولون مدفوع مسبقاً</span>'
+      : b.freight === 'collect' ? (b.freightPaid ? '<span class="tag ok">تم دفع الناولون</span>' : `<span class="tag warn">ناولون عند الوصول${b.freightAmount ? ': ' + esc(b.freightAmount) + ' ' + esc(b.currency || '') : ''}</span>`)
+      : '<span class="tag">الناولون غير محدد</span>';
+    const dl = b.delivery === 'issued' ? '<span class="tag ok">صدر إذن التسليم</span>' : !open(b) ? '' : '<span class="tag warn">لم يصدر إذن التسليم</span>';
+    const ago = b.lastTracked ? -daysTo(b.lastTracked) : null;
+    const seen = ago === null ? '<span class="seen old">لم تُتابَع بعد</span>' : ago <= 0 ? '<span class="seen">آخر متابعة: اليوم</span>'
+      : `<span class="seen${ago > 2 ? ' old' : ''}">آخر متابعة: ${ago === 1 ? 'أمس' : 'منذ ' + days(ago)}</span>`;
+    const c = carrierOf(b), ns = nextStep(b);
+    const foot = open(b) ? `<div class="foot">${seen}<button class="trk" data-trk="${esc(b.id)}">متابعة${c ? ' ' + esc(c.n) : ''}</button></div>` : '';
+    return `<div class="bill" role="button" tabindex="0" data-id="${esc(b.id)}"><div class="top"><div><div class="bl">${esc(b.bl || 'بلا رقم')}</div><div class="who">${esc(b.consignee || '—')}${b.vessel ? ' · الباخرة ' + esc(b.vessel) : ''}</div></div><div class="eta ${cls}"><b>${esc(big)}</b>${esc(small)}</div></div><div class="tags">${fr}${dl}${b.qty ? '<span class="tag">' + esc(b.qty) + '</span>' : ''}${b.fileId ? '<span class="tag">مرفق</span>' : ''}</div>${ns ? `<div class="next"><b>الخطوة التالية:</b> ${esc(ns)}</div>` : ''}${foot}</div>`;
+  }).join('');
+}
+
+function renderHello() {
+  const h = new Date().getHours();
+  $('#hello').textContent = (h < 12 ? 'صباح الخير' : 'مساء الخير') + ya();
+}
+function renderSync() {
+  const el = $('#sync'), t = $('#syncTxt');
+  el.className = 'sync';
+  if (store && store.kind === 'local') { el.classList.add('wait'); t.textContent = 'محفوظ على هذا الجهاز'; return; }
+  if (!navigator.onLine) { el.classList.add('off'); t.textContent = 'لا يوجد إنترنت. التعديلات محفوظة، وستُرفع عند عودة الاتصال.'; return; }
+  if (syncState === 'offline') { el.classList.add('off'); t.textContent = 'تعذّر الوصول إلى الجدول. التعديلات محفوظة على الهاتف، وستُرفع تلقائياً.'; return; }
+  if (syncState === 'pending') { el.classList.add('wait'); t.textContent = 'جارٍ الحفظ…'; return; }
+  if (syncState === 'load') { t.textContent = 'جارٍ التحميل…'; return; }
+  t.textContent = 'كل شيء محفوظ ✓';
+}
+addEventListener('online', renderSync); addEventListener('offline', renderSync);
+function applyFont() { document.body.classList.toggle('big', settings.font === 'big'); }
+if (lsGet('dafter-font') === 'big') document.body.classList.add('big');
+
+/* ---------- reading the bill (Gemini) ---------- */
+let pdfReady = null;
+function loadScript(src) { return new Promise((ok, no) => { const s = document.createElement('script'); s.src = src; s.onload = ok; s.onerror = no; document.head.appendChild(s); }); }
+function getPdf() {
+  if (!pdfReady) pdfReady = loadScript(PDFJS + 'pdf.min.js').then(() => { window.pdfjsLib.GlobalWorkerOptions.workerSrc = PDFJS + 'pdf.worker.min.js'; return window.pdfjsLib; })
+    .catch(e => { pdfReady = null; throw e; });
+  return pdfReady;
+}
+// Each page is saved as one Firestore document (max 1 MB), so keep every JPEG under ~650 KB.
+async function canvasBlob(c) {
+  for (const q of [.72, .55, .4]) { const b = await new Promise(r => c.toBlob(r, 'image/jpeg', q)); if (b.size < 650000) return b; }
+  const s = document.createElement('canvas'); s.width = Math.round(c.width * .7); s.height = Math.round(c.height * .7);
+  s.getContext('2d').drawImage(c, 0, 0, s.width, s.height); return new Promise(r => s.toBlob(r, 'image/jpeg', .5));
+}
+async function imageToJpeg(file, max = 1600) {
+  let src;
+  try { src = await createImageBitmap(file); }
+  catch (e) { src = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = URL.createObjectURL(file); }); }
+  const w = src.width || src.naturalWidth, h = src.height || src.naturalHeight, k = Math.min(1, max / Math.max(w, h));
+  const c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k);
+  const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(src, 0, 0, c.width, c.height);
+  return canvasBlob(c);
+}
+async function pdfToImages(file, maxPages = 3) {
+  const lib = await getPdf();
+  const pdf = await lib.getDocument({ data: await file.arrayBuffer() }).promise; const out = [];
+  for (let p = 1; p <= Math.min(maxPages, pdf.numPages); p++) {
+    const page = await pdf.getPage(p); const v0 = page.getViewport({ scale: 1 });
+    const v = page.getViewport({ scale: 1600 / Math.max(v0.width, v0.height) });
+    const c = document.createElement('canvas'); c.width = v.width; c.height = v.height;
+    const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height);
+    await page.render({ canvasContext: x, viewport: v }).promise; out.push(await canvasBlob(c));
+  }
+  return out;
+}
+const PROMPT = `هذه بوليصة شحن بحري (Bill of Lading)، قد تكون بالإنكليزية أو العربية، وقد تكون مصوّرة بالهاتف.
+استخرج الحقول التالية وأعد JSON فقط بهذا الشكل:
+{"bl":"رقم البوليصة B/L No","vessel":"اسم الباخرة","voyage":"رقم الرحلة","line":"الخط الملاحي/شركة الشحن","pol":"ميناء التحميل","pod":"ميناء التفريغ","consignee":"المرسل إليه","shipper":"الشاحن","qty":"عدد الحاويات أو الطرود مع نوعها مثل 2x40HC","containers":"أرقام الحاويات مفصولة بفواصل","goods":"وصف البضاعة باختصار","eta":"تاريخ الوصول المتوقع بصيغة YYYY-MM-DD إن وُجد وإلا فارغ","freight":"prepaid أو collect أو فارغ","freightAmount":"مبلغ الناولون رقماً إن وُجد","currency":"عملة الناولون"}
+قواعد: FREIGHT PREPAID = prepaid، FREIGHT COLLECT أو PAYABLE AT DESTINATION = collect. لا تخترع أي قيمة غير مكتوبة، اترك الحقل "". اكتب الأسماء كما هي مكتوبة.`;
+const KEYS = ['bl', 'vessel', 'voyage', 'line', 'pol', 'pod', 'consignee', 'shipper', 'qty', 'containers', 'goods', 'eta', 'freight', 'freightAmount', 'currency'];
+
+async function gemini(parts) {
+  const model = (settings.model || DEFAULT_MODEL).trim();
+  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': settings.geminiKey.trim() },
+    body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { responseMimeType: 'application/json', temperature: 0 } }),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error((j.error && j.error.message) || ('HTTP ' + r.status));
+  const c = j.candidates && j.candidates[0];
+  return ((c && c.content && c.content.parts) || []).map(p => p.text || '').join('');
+}
+async function readBill(file, isPdf, images) {
+  const parts = [{ text: PROMPT }];
+  if (isPdf && file.size < 15e6) parts.push({ inline_data: { mime_type: 'application/pdf', data: await blobToB64(file) } });
+  else for (const im of images) parts.push({ inline_data: { mime_type: 'image/jpeg', data: await blobToB64(im) } });
+  const txt = await gemini(parts);
+  const m = txt.match(/\{[\s\S]*\}/); const v = m ? JSON.parse(m[0]) : {};
+  const o = {}; for (const k of KEYS) { const x = v[k]; o[k] = x == null ? '' : String(x).trim(); }
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(o.eta)) o.eta = '';
+  if (!['prepaid', 'collect'].includes(o.freight)) o.freight = '';
+  return o;
+}
+
+let pendingPages = null; // pages of the attachment being added, saved on "حفظ"
+async function onFile(file) {
+  if (!file) return;
+  openForm({}, true);
+  const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
+  const busy = t => { $('#busyTxt').textContent = t; $('#busy').hidden = false; };
+  try {
+    busy('جارٍ تجهيز الملف…');
+    const images = isPdf ? await pdfToImages(file) : [await imageToJpeg(file)];
+    pendingPages = await Promise.all(images.map(blobToURL));
+    if (editing.fileId && editing.fileId !== 'new' && !editing._oldFile) editing._oldFile = editing.fileId;
+    editing.fileId = 'new'; editing.filePages = pendingPages.length; showFile();
+    if (settings.geminiKey) {
+      if (!navigator.onLine) { $('#formHint').textContent = 'لا يوجد إنترنت الآن، لذلك لم تُقرأ البوليصة تلقائياً. اكتب رقم البوليصة على الأقل، ثم اضغط «حفظ».'; return; }
+      busy('جارٍ قراءة البوليصة… انتظر قليلاً');
+      const got = await readBill(file, isPdf, images);
+      fillForm(got, true);
+      $('#formHint').textContent = 'قرأ التطبيق البوليصة. راجع المعلومات، وصحّح أي خطأ، ثم اضغط «حفظ» في الأسفل.';
+    } else $('#formHint').textContent = 'أُرفقت البوليصة. اكتب رقمها على الأقل، ثم اضغط «حفظ» في الأسفل.';
+  } catch (e) {
+    console.error(e);
+    $('#formHint').textContent = 'لم يتمكّن التطبيق من قراءة البوليصة هذه المرة. اكتب رقمها على الأقل، ثم اضغط «حفظ».';
+  } finally { $('#busy').hidden = true; }
+}
+
+/* ---------- form ---------- */
+const F = $('#form');
+function setSeg(k, v) {
+  $$(`.seg[data-k="${k}"] button`).forEach(b => b.setAttribute('aria-pressed', b.dataset.v === (v || '')));
+  editing[k] = v || '';
+  $('#frRow').hidden = !editing.freight;
+  $('#paidRow').hidden = editing.freight !== 'collect';
+}
+function fillForm(o, onlyIfFound) {
+  for (const k of KEYS.concat(['notes', 'phone'])) {
+    if (k === 'freight') continue; const el = F.elements[k]; if (!el) continue;
+    if (onlyIfFound) { if (o[k]) el.value = o[k]; } else el.value = o[k] || '';
+  }
+  if (o.freight || !onlyIfFound) setSeg('freight', o.freight || '');
+}
+function showFile() {
+  $('#fileRow').hidden = !editing.fileId;
+  $('#fileTxt').textContent = editing.filePages > 1 ? `البوليصة مرفقة (${editing.filePages} صفحات)` : 'البوليصة مرفقة';
+}
+function openForm(b, fromFile) {
+  editing = Object.assign({ id: '', delivery: 'none', freight: '' }, b); pendingPages = null; F.reset();
+  $('#dlgTitle').textContent = b.id ? 'تعديل البوليصة' : 'بوليصة جديدة';
+  $('#formHint').textContent = b.id ? 'عدّل ما تريد، ثم اضغط «حفظ» في الأسفل.' : fromFile ? '' : 'اكتب رقم البوليصة على الأقل، ثم اضغط «حفظ» في الأسفل. يمكنك إكمال الباقي لاحقاً.';
+  $('#delBtn').hidden = !b.id; $('#shareBtn').hidden = !b.id; $('#busy').hidden = true;
+  fillForm(editing, false); F.elements.freightPaid.checked = !!editing.freightPaid;
+  setSeg('freight', editing.freight); setSeg('delivery', editing.delivery || 'none'); showFile();
+  show('#dlg'); F.scrollTop = 0;
+  if (!fromFile && !b.id) setTimeout(() => F.elements.bl.focus(), 50);
+}
+$$('.seg[data-k]').forEach(s => s.addEventListener('click', e => { const b = e.target.closest('button'); if (b) setSeg(s.dataset.k, b.dataset.v); }));
+F.addEventListener('submit', async e => {
+  e.preventDefault();
+  if (!$('#busy').hidden) { toast('انتظر قليلاً حتى تنتهي القراءة'); return; }
+  const o = Object.assign({}, editing);
+  for (const k of KEYS.concat(['notes', 'phone'])) if (k !== 'freight') o[k] = F.elements[k].value.trim();
+  o.bl = o.bl.toUpperCase().replace(/\s+/g, '');
+  o.freightPaid = o.freight === 'collect' && F.elements.freightPaid.checked;
+  if (!o.bl) { toast('اكتب رقم البوليصة أولاً'); F.elements.bl.focus(); return; }
+  if (bills.find(x => (x.bl || '').toUpperCase() === o.bl && x.id !== o.id)) { toast('هذه البوليصة موجودة مسبقاً. ابحث عنها في القائمة.'); return; }
+  const isNew = !o.id, now = Date.now(); if (isNew) { o.id = newId(); o.createdAt = now; } o.updatedAt = now;
+  if (pendingPages) { try { toast('جارٍ حفظ صورة البوليصة…'); o.fileId = await store.putFile(pendingPages); o.filePages = pendingPages.length; if (!o.fileId) throw new Error('no file'); } catch (err) { toast('تعذّر حفظ الملف المرفق، وحُفظت البوليصة بدونه'); delete o.fileId; delete o.filePages; } }
+  if (editing._oldFile && editing._oldFile !== o.fileId) store.delFile(editing._oldFile);
+  delete o._oldFile;
+  store.put(o); hide('#dlg'); toast(isNew ? 'تم حفظ البوليصة بنجاح' + ya() + ' ✓' : 'تم حفظ التعديلات ✓');
+});
+$('#cancelBtn').onclick = () => hide('#dlg');
+$('#rmFile').onclick = () => { if (!editing._oldFile && !pendingPages) editing._oldFile = editing.fileId; delete editing.fileId; delete editing.filePages; pendingPages = null; showFile(); };
+$('#viewFile').onclick = async () => {
+  $('#vPages').innerHTML = '<p class="note">جارٍ الفتح…</p>'; show('#viewer');
+  try {
+    const pages = pendingPages || await store.getFile(editing.fileId);
+    $('#vPages').innerHTML = pages.length ? '' : '<p class="note">لم يصل الملف إلى هذا الهاتف بعد. حاول لاحقاً مع اتصال بالإنترنت.</p>';
+    pages.forEach(src => { if (/^data:image\/jpeg;base64,/.test(src)) { const i = new Image(); i.src = src; i.alt = 'صفحة من البوليصة'; $('#vPages').appendChild(i); } });
+  } catch (e) { $('#vPages').innerHTML = '<p class="note">تعذّر فتح الملف. تأكّد من الاتصال بالإنترنت.</p>'; }
+};
+$('#vClose').onclick = () => hide('#viewer');
+$('#delBtn').onclick = () => { $('#askTxt').textContent = 'هل تريد حذف البوليصة ' + (editing.bl || '') + '؟'; $('#askSub').textContent = 'لا يمكن استرجاعها بعد الحذف.'; show('#ask'); };
+$('#askNo').onclick = () => hide('#ask');
+$('#askYes').onclick = () => { hide('#ask'); if (editing.fileId) store.delFile(editing.fileId); store.del(editing.id); hide('#dlg'); toast('تم حذف البوليصة'); };
+
+/* ---------- share ---------- */
+function billText(b) {
+  const fr = b.freight === 'prepaid' ? 'مدفوع مسبقاً' : b.freight === 'collect' ? ('يُدفع عند الوصول' + amountTxt(b) + (b.freightPaid ? '، وقد دُفع' : '')) : 'غير محدد';
+  const dl = b.delivery === 'issued' ? 'صدر إذن التسليم' : b.delivery === 'delivered' ? 'تم استلام البضاعة' : 'لم يصدر إذن التسليم بعد';
+  return [`بوليصة رقم: ${b.bl}`, b.consignee && `صاحب البضاعة: ${b.consignee}`, b.vessel && `الباخرة: ${b.vessel}${b.voyage ? ' / ' + b.voyage : ''}`,
+    b.eta && `موعد الوصول المتوقع: ${b.eta}`, b.qty && `الحاويات: ${b.qty}`, b.containers && `أرقام الحاويات: ${b.containers}`, `الناولون: ${fr}`, `التسليم: ${dl}`].filter(Boolean).join('\n');
+}
+async function shareText(t) {
+  if (navigator.share) { try { await navigator.share({ text: t }); return; } catch (e) { if (e.name === 'AbortError') return; } }
+  window.open('https://wa.me/?text=' + encodeURIComponent(t), '_blank');
+}
+$('#shareBtn').onclick = () => shareText(billText(Object.assign({}, editing, { bl: F.elements.bl.value || editing.bl })));
+
+/* ---------- tracking ---------- */
+const CARRIERS = [
+  { k: 'cma', n: 'CMA CGM', p: ['CMDU', 'CMAU', 'APLU', 'ANNU', 'CNCU', 'CMA'], m: /cma|cgm|\bapl\b|\banl\b/i, u: x => 'https://www.cma-cgm.com/ebusiness/tracking/search?SearchBy=BL&Reference=' + x },
+  { k: 'msc', n: 'MSC', p: ['MEDU', 'MSCU', 'MSDU', 'MSMU', 'MSC'], m: /\bmsc\b|mediterranean/i, u: x => 'https://www.msc.com/en/track-a-shipment?agencyPath=msc&trackingNumber=' + x },
+  { k: 'maersk', n: 'Maersk', p: ['MAEU', 'MSKU', 'MRKU', 'MRSU', 'SUDU', 'SEAU'], m: /maersk|hamburg s/i, u: x => 'https://www.maersk.com/tracking/' + x },
+  { k: 'hapag', n: 'Hapag-Lloyd', p: ['HLCU', 'HLXU', 'HLBU'], m: /hapag/i, u: x => 'https://www.hapag-lloyd.com/en/online-business/track/track-by-booking-solution.html?blno=' + x },
+  { k: 'cosco', n: 'COSCO', p: ['COSU', 'CBHU', 'CSNU', 'CCLU'], m: /cosco/i, u: x => 'https://elines.coscoshipping.com/ebusiness/cargoTracking?trackingType=BILLOFLADING&number=' + x },
+  { k: 'zim', n: 'ZIM', p: ['ZIMU'], m: /\bzim\b/i, u: x => 'https://www.zim.com/tools/track-a-shipment?consnumber=' + x },
+  { k: 'one', n: 'ONE', p: ['ONEY', 'ONEU'], m: /ocean network|\bone\b/i, u: () => 'https://ecomm.one-line.com/one-ecom/manage-shipment/cargo-tracking' },
+  { k: 'evergreen', n: 'Evergreen', p: ['EGLV', 'EISU', 'EMCU'], m: /evergreen/i, u: () => 'https://ct.shipmentlink.com/servlet/TDB1_CargoTracking.do' },
+  { k: 'oocl', n: 'OOCL', p: ['OOLU', 'OOCU'], m: /oocl|orient overseas/i, u: () => 'https://www.oocl.com/eng/ourservices/eservices/cargotracking/Pages/cargotracking.aspx' },
+];
+function carrierOf(b) {
+  if (b.carrier) { const c = CARRIERS.find(x => x.k === b.carrier); if (c) return c; }
+  const bl = String(b.bl || '').toUpperCase().trim();
+  for (const c of CARRIERS) if (c.p.some(p => bl.startsWith(p))) return c; // B/L number first
+  const conts = String(b.containers || '').split(/[\s,;]+/).map(s => s.toUpperCase().trim()).filter(Boolean);
+  for (const c of CARRIERS) if (conts.some(s => c.p.some(p => s.startsWith(p)))) return c;
+  for (const c of CARRIERS) if (c.m.test(b.line || '')) return c;
+  return null;
+}
+let tb = null, tNum = '', tCar = null;
+function trkRender() {
+  const conts = String(tb.containers || '').split(/[\s,;]+/).filter(Boolean);
+  const opts = [{ v: tb.bl, l: 'برقم البوليصة' }].concat(conts.slice(0, 1).map(c => ({ v: c, l: 'برقم الحاوية' })));
+  if (!opts.some(o => o.v === tNum)) tNum = tb.bl;
+  $('#tBy').innerHTML = opts.length > 1 ? opts.map(o => `<button type="button" data-v="${esc(o.v)}" aria-pressed="${o.v === tNum}">${esc(o.l)}</button>`).join('') : '';
+  $('#tNum').textContent = tNum;
+  $('#tCarrierNote').textContent = tCar ? 'شركة الشحن: ' + tCar.n + '. إن كانت غير صحيحة، اختر الشركة الصحيحة:' : 'اختر شركة الشحن من القائمة:';
+  $('#tCarriers').innerHTML = CARRIERS.map(c => `<button type="button" data-k="${c.k}" aria-pressed="${!!tCar && tCar.k === c.k}">${c.n}</button>`).join('');
+  const g = $('#tGo');
+  if (tCar) { g.href = tCar.u(encodeURIComponent(tNum)); g.textContent = 'نسخ الرقم وفتح موقع ' + tCar.n; g.classList.remove('dis'); }
+  else { g.removeAttribute('href'); g.textContent = 'اختر شركة الشحن أولاً'; g.classList.add('dis'); }
+}
+function openTrk(b) { tb = b; tNum = b.bl; tCar = carrierOf(b); $('#tEta').value = b.eta || ''; $('#tNext').hidden = filter !== 'stale'; trkRender(); show('#trk'); }
+$('#tBy').addEventListener('click', e => { const x = e.target.closest('button'); if (x) { tNum = x.dataset.v; trkRender(); } });
+$('#tCarriers').addEventListener('click', e => { const x = e.target.closest('button'); if (x) { tCar = CARRIERS.find(c => c.k === x.dataset.k); trkRender(); } });
+$('#tGo').addEventListener('click', e => {
+  if (!tCar) { e.preventDefault(); toast('اختر شركة الشحن أولاً'); return; }
+  try { navigator.clipboard.writeText(tNum).then(() => toast('تم نسخ الرقم ✓'), () => {}); } catch (err) { }
+});
+function trkSave() {
+  const eta = $('#tEta').value || tb.eta || '';
+  const o = Object.assign({}, tb, { eta, lastTracked: todayStr(), updatedAt: Date.now() });
+  if (tCar) o.carrier = tCar.k;
+  if (eta !== (tb.eta || '')) o.notes = ((tb.notes ? tb.notes + '\n' : '') + 'تغيّر موعد الوصول من ' + (tb.eta || '—') + ' إلى ' + eta + ' (' + todayStr() + ')').trim();
+  store.put(o); return o;
+}
+$('#tSave').onclick = () => { trkSave(); hide('#trk'); toast('تم حفظ المتابعة ✓'); };
+$('#tNext').onclick = () => {
+  const done = trkSave();
+  const nx = bills.filter(tests.stale).filter(b => b.id !== done.id).sort((a, b) => (a.eta || '9999').localeCompare(b.eta || '9999'))[0];
+  if (nx) { openTrk(nx); toast('تم الحفظ. هذه البوليصة التالية'); } else { hide('#trk'); toast('أحسنت' + ya() + '، انتهت متابعة كل البوالص ✓'); }
+};
+$('#tClose').onclick = () => hide('#trk');
+
+/* ---------- list events ---------- */
+$('#list').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.classList.contains('bill')) e.target.click(); });
+$('#list').addEventListener('click', e => {
+  const t = e.target.closest('[data-trk]');
+  if (t) { const b = bills.find(x => x.id === t.dataset.trk); if (b) openTrk(b); return; }
+  const c = e.target.closest('.bill'); if (!c) return;
+  const b = bills.find(x => x.id === c.dataset.id); if (b) openForm(b);
+});
+const setFilter = f => { filter = f; $('#q').value = ''; render(); $('#count').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
+$$('[data-f]').forEach(b => b.addEventListener('click', () => { filter = b.dataset.f; $('#q').value = ''; render(); if (b.classList.contains('stat')) $('#count').scrollIntoView({ behavior: 'smooth' }); }));
+$('#today').addEventListener('click', e => { const t = e.target.closest('[data-todo]'); if (t) setFilter(t.dataset.todo); });
+$('#q').addEventListener('input', render);
+$('#upBtn').onclick = () => $('#file').click();
+$('#addBtn').onclick = () => openForm({});
+$('#file').addEventListener('change', e => { const f = e.target.files[0]; e.target.value = ''; onFile(f); });
+$$('.ov').forEach(o => o.addEventListener('click', e => { if (e.target === o && !['dlg', 'nameDlg'].includes(o.id)) hide('#' + o.id); }));
+$('#helpBtn').onclick = () => show('#help');
+$('#hClose').onclick = () => hide('#help');
+
+/* ---------- name ---------- */
+function askName() {
+  const g = store.user && store.user.displayName ? store.user.displayName.split(/\s+/)[0] : '';
+  $('#nameIn').value = g; show('#nameDlg'); setTimeout(() => $('#nameIn').focus(), 50);
+}
+$('#nameSave').onclick = () => {
+  const n = $('#nameIn').value.trim(); if (!n) { toast('اكتب اسمك من فضلك'); return; }
+  settings = Object.assign({}, settings, { name: n }); store.setSettings(settings); hide('#nameDlg'); renderHello(); render();
+  toast('أهلاً وسهلاً يا ' + n);
+};
+
+/* ---------- settings, export, import ---------- */
+function renderFontSeg() { $$('#fontSeg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.v === (settings.font || 'normal'))); }
+$('#setBtn').onclick = () => {
+  $('#sName').value = userName();
+  $('#sEmail').value = settings.email || '';
+  $('#openSheet').hidden = !store.sheetUrl;
+  $('#gKey').value = settings.geminiKey || ''; $('#gModel').value = settings.model || DEFAULT_MODEL;
+  $('#ver').textContent = 'الإصدار ' + VERSION; renderFontSeg(); renderInstall(); show('#settings');
+};
+$('#sClose').onclick = () => {
+  const n = $('#sName').value.trim();
+  const em = $('#sEmail').value.trim();
+  if (em && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(em)) { toast('البريد غير صحيح. تأكّد منه، ثم اضغط «إغلاق».'); $('#sEmail').focus(); return; }
+  const ch = {};
+  if (n && n !== userName()) ch.name = n;
+  if (em !== (settings.email || '')) ch.email = em;
+  if (Object.keys(ch).length) { settings = Object.assign({}, settings, ch); store.setSettings(settings); renderHello(); render(); if (ch.email) toast('سيصل التنبيه اليومي إلى ' + em + ' ✓'); }
+  hide('#settings');
+};
+$('#fontSeg').addEventListener('click', e => {
+  const b = e.target.closest('button'); if (!b) return;
+  settings = Object.assign({}, settings, { font: b.dataset.v }); store.setSettings(settings); lsSet('dafter-font', b.dataset.v); applyFont(); renderFontSeg();
+});
+$('#openSheet').onclick = () => window.open(store.sheetUrl, '_blank');
+$('#gSave').onclick = async () => { settings = Object.assign({}, settings, { geminiKey: $('#gKey').value.trim(), model: $('#gModel').value.trim() || DEFAULT_MODEL }); await store.setSettings(settings); toast('تم حفظ المفتاح ✓'); };
+$('#gTest').onclick = async () => {
+  const old = settings; settings = Object.assign({}, settings, { geminiKey: $('#gKey').value.trim(), model: $('#gModel').value.trim() || DEFAULT_MODEL });
+  if (!settings.geminiKey) { toast('اكتب المفتاح أولاً'); settings = old; return; }
+  $('#gTest').disabled = true; $('#gTest').textContent = 'جارٍ التجربة…';
+  try { await gemini([{ text: 'Reply with JSON {"ok":true}' }]); toast('المفتاح يعمل ✓ اضغط «حفظ المفتاح»'); }
+  catch (e) { toast('المفتاح لا يعمل: ' + String(e.message).slice(0, 90)); }
+  finally { settings = old; $('#gTest').disabled = false; $('#gTest').textContent = 'تجربة المفتاح'; }
+};
+/* ---------- install ---------- */
+let deferredInstall = null;
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredInstall = e; renderInstall(); });
+const standalone = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+const isIOS = () => /iphone|ipad|ipod/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+function renderInstall() {
+  const t = $('#installTxt'), b = $('#installBtn');
+  b.hidden = !deferredInstall || standalone();
+  t.textContent = standalone() ? 'التطبيق مثبّت على الهاتف ✓'
+    : isIOS() ? 'في متصفح Safari: اضغط على زر المشاركة (المربع الذي يخرج منه سهم)، ثم اختر «إضافة إلى الشاشة الرئيسية».'
+    : deferredInstall ? 'اضغط على الزر في الأسفل، فيُضاف التطبيق إلى الشاشة الرئيسية.'
+    : 'في متصفح Chrome: اضغط على النقاط الثلاث في الأعلى، ثم اختر «إضافة إلى الشاشة الرئيسية».';
+}
+$('#installBtn').onclick = async () => { if (!deferredInstall) return; deferredInstall.prompt(); await deferredInstall.userChoice.catch(() => {}); deferredInstall = null; renderInstall(); };
+function banners() {
+  const show1 = !standalone() && lsGet('dafter-install-x') !== '1';
+  $('#banners').innerHTML = show1 ? `<div class="banner"><span>${isIOS() ? 'لفتح التطبيق بسهولة كل مرة: اضغط على زر المشاركة في Safari، ثم «إضافة إلى الشاشة الرئيسية».' : 'لفتح التطبيق بسهولة كل مرة: افتح الإعدادات ⚙ واتبع خطوات «إضافة التطبيق إلى الشاشة».'}</span><button data-x="install">حسناً</button></div>` : '';
+}
+$('#banners').addEventListener('click', e => { if (e.target.dataset.x === 'install') { lsSet('dafter-install-x', '1'); banners(); } });
+
+/* ---------- start ---------- */
+// true once the wrong-link screen has replaced the app
+const gone = () => !document.getElementById('app');
+function badLink() {
+  try { localStorage.removeItem('dafter-cfg'); } catch (e) { }
+  document.body.innerHTML = '<div class="nolink"><h1>دفتر البوالص</h1><p>افتح التطبيق من الرابط الخاص الذي وصلك.</p><p class="small">إن كان الرابط قديماً، اطلب الرابط الجديد.</p></div>';
+}
+(() => {
+  if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
+  const okUrl = u => /^https:\/\/script\.google\.com\/.+\/exec$/.test(u) || (location.hostname === 'localhost' && /^http:\/\/localhost:\d+\/exec$/.test(u));
+  if (!CFG || !okUrl(CFG.u)) { badLink(); return; }
+  store = sheetStore();
+  $('#app').hidden = false; banners(); syncState = 'load'; renderHello(); renderSync();
+  store.listen((list, meta) => { bills = list; syncState = meta.offline ? 'offline' : meta.pending ? 'pending' : 'ok'; render(); renderSync(); });
+  store.getSettings().then(s => {
+    if (gone()) return;
+    settings = s || {}; lsSet('dafter-settings', JSON.stringify(settings)); applyFont(); lsSet('dafter-font', settings.font || 'normal'); renderHello(); render();
+    if (!userName()) askName();
+  });
+})();

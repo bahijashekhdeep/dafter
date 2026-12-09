@@ -1,0 +1,356 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>دفتر البوالص</title>
+<meta name="description" content="متابعة بوالص الشحن البحري: موعد الوصول، والناولون، وإذن التسليم">
+<meta name="theme-color" content="#0b4a5c">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="دفتر البوالص">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">
+<style>
+@font-face{font-family:Tajawal;src:url(fonts/Tajawal-Regular.ttf) format("truetype");font-weight:400;font-display:swap}
+@font-face{font-family:Tajawal;src:url(fonts/Tajawal-Bold.ttf) format("truetype");font-weight:700;font-display:swap}
+@font-face{font-family:Tajawal;src:url(fonts/Tajawal-ExtraBold.ttf) format("truetype");font-weight:800;font-display:swap}
+:root{color-scheme:light dark;--bg:#f4f6f7;--card:#fff;--ink:#0e2a33;--mute:#5b7480;--sea:#0b4a5c;--sea2:#0e5e73;--link:#0e5e73;--line:#dbe3e6;
+--orange:#d9561f;--orange-bg:#fde9df;--green:#1d7a4e;--green-bg:#e1f3e9;--blue-bg:#e3eef2;--red:#b42318;--red-bg:#fde4e1;--shadow:rgba(0,0,0,.12)}
+@media(prefers-color-scheme:dark){:root{--bg:#0b1a20;--card:#12262e;--ink:#e4eef1;--mute:#8fa7b1;--sea2:#13718a;--link:#7fd0e3;--line:#223c46;
+--orange:#ff8a57;--orange-bg:#3a2216;--green:#5fd39a;--green-bg:#14321f;--blue-bg:#163440;--red:#ff8a80;--red-bg:#3a1714;--shadow:rgba(0,0,0,.5)}}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html{-webkit-text-size-adjust:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Tajawal,"Noto Sans Arabic",system-ui,sans-serif;overflow-x:hidden;padding-bottom:calc(110px + env(safe-area-inset-bottom))}
+body.big{zoom:1.15}
+button,input,select,textarea{font:inherit;color:inherit}
+[hidden]{display:none!important}
+header{background:var(--sea);color:#fff;padding:calc(18px + env(safe-area-inset-top)) max(4vw,16px) 18px;position:relative;overflow:hidden}
+header svg.waves{position:absolute;left:0;right:0;bottom:0;width:100%;height:34px;opacity:.18}
+.hrow{display:flex;justify-content:space-between;align-items:center;gap:10px}
+.hbtns{display:flex;gap:8px;flex:none}
+h1{margin:0;font-size:28px;line-height:1.15;font-weight:800}
+.hello{font-size:15px;color:#cfe3ea;margin:0 0 2px}
+.iconbtn{width:44px;height:44px;border-radius:12px;border:0;background:rgba(255,255,255,.12);color:#fff;cursor:pointer;display:grid;place-items:center;flex:none;font-weight:800;font-size:20px}
+.iconbtn svg{width:22px;height:22px}
+.sync{display:inline-flex;align-items:center;gap:6px;font-size:13px;color:#cfe3ea;margin:6px 0 14px}
+.dot{width:8px;height:8px;border-radius:50%;background:#5fd39a;flex:none}
+.sync.off .dot{background:#ffb38f}.sync.wait .dot{background:#ffd479}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;position:relative}
+.stat{background:rgba(255,255,255,.1);border:0;border-radius:12px;padding:10px 6px;text-align:center;cursor:pointer;color:#fff}
+.stat b{display:block;font-size:28px;line-height:1.1;font-weight:800}
+.stat span{font-size:13px;color:#d7e9ef;line-height:1.35;display:block}
+.stat.hot b{color:#ffb38f}
+.stat[aria-pressed=true]{background:rgba(255,255,255,.24);outline:2px solid #fff}
+main{max-width:720px;margin:0 auto;padding:14px max(4vw,16px)}
+.today{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:12px 14px;margin-bottom:12px}
+.today h2{font-size:16px;margin:0 0 4px}
+.todo{display:flex;justify-content:space-between;align-items:center;gap:10px;width:100%;background:none;border:0;border-top:1px solid var(--line);padding:10px 0;text-align:start;cursor:pointer;min-height:48px;font-size:15px}
+.todo:first-of-type{border-top:0}
+.todo b{color:var(--orange)}
+.todo .arr{color:var(--link);font-weight:800;flex:none}
+.calm{color:var(--green);font-weight:700;margin:4px 0}
+.search input{width:100%;height:48px;border-radius:12px;border:1px solid var(--line);background:var(--card);padding:0 14px;font-size:16px}
+.chips{display:flex;gap:6px;overflow-x:auto;padding:10px 0 4px;scrollbar-width:none;-webkit-overflow-scrolling:touch}
+.chips::-webkit-scrollbar{display:none}
+.chip{flex:none;height:40px;padding:0 14px;border-radius:20px;border:1px solid var(--line);background:var(--card);cursor:pointer;font-size:15px}
+.chip[aria-pressed=true]{background:var(--sea2);color:#fff;border-color:var(--sea2)}
+.note{font-size:14px;color:var(--mute);margin:6px 2px}
+.hint{font-size:14px;color:var(--mute);margin:2px 0 8px}
+.list{display:grid;gap:10px;margin-top:8px}
+.bill{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:14px;cursor:pointer;display:grid;gap:8px}
+:focus-visible{outline:3px solid var(--orange);outline-offset:2px}
+.top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
+.bl{font-weight:800;font-size:19px;direction:ltr;unicode-bidi:isolate;letter-spacing:.3px;word-break:break-all;text-align:right}
+.who{color:var(--mute);font-size:15px}
+.eta{flex:none;text-align:center;border-radius:10px;padding:4px 10px;background:var(--blue-bg);font-size:13px;white-space:nowrap}
+.eta b{display:block;font-size:17px}
+.eta.soon{background:var(--orange-bg);color:var(--orange)}
+.eta.in{background:var(--green-bg);color:var(--green)}
+.tags{display:flex;flex-wrap:wrap;gap:6px}
+.tag{font-size:13px;padding:3px 10px;border-radius:999px;background:var(--blue-bg);white-space:nowrap}
+.tag.warn{background:var(--orange-bg);color:var(--orange);font-weight:700}
+.tag.ok{background:var(--green-bg);color:var(--green)}
+.next{font-size:15px;background:var(--bg);border-radius:10px;padding:8px 10px;line-height:1.5}
+.next b{color:var(--link)}
+.foot{display:flex;justify-content:space-between;align-items:center;gap:8px;border-top:1px solid var(--line);padding-top:8px}
+.seen{font-size:13px;color:var(--mute)}.seen.old{color:var(--orange);font-weight:700}
+.trk{min-height:42px;padding:0 16px;border-radius:10px;border:1px solid var(--link);background:transparent;color:var(--link);font-weight:700;cursor:pointer;flex:none}
+.empty{background:var(--card);border:1px dashed var(--line);border-radius:14px;padding:26px 18px;text-align:center;color:var(--mute);line-height:1.8}
+.empty b{color:var(--ink)}
+.fab{position:fixed;bottom:calc(14px + env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);display:flex;gap:8px;z-index:5;width:min(560px,calc(100% - 32px))}
+.btn{min-height:52px;border-radius:14px;border:0;padding:0 18px;font-weight:700;cursor:pointer;font-size:16px}
+.btn:disabled{opacity:.5}
+.primary{background:var(--orange);color:#fff;flex:1}
+.fab .primary{box-shadow:0 6px 20px rgba(217,86,31,.35)}
+.ghost{background:var(--card);border:1px solid var(--line)}
+.fab .ghost{box-shadow:0 6px 20px var(--shadow)}
+.sea{background:var(--sea2);color:#fff}
+.danger{background:var(--red-bg);color:var(--red)}
+.ov{position:fixed;inset:0;background:rgba(4,20,26,.55);z-index:30;display:flex;align-items:flex-end;justify-content:center}
+.ov.mid{align-items:center;padding:16px}
+.sheet{background:var(--card);color:var(--ink);width:100%;max-width:720px;max-height:92vh;max-height:92dvh;overflow-y:auto;-webkit-overflow-scrolling:touch;border-radius:18px 18px 0 0;padding:18px max(4vw,16px) calc(22px + env(safe-area-inset-bottom))}
+.ov.mid .sheet{border-radius:16px;max-width:400px;padding-bottom:20px}
+.sheet h2{margin:0 0 4px;font-size:22px}
+.sheet h3{margin:18px 0 2px;font-size:17px}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:10px}
+.full{grid-column:1/-1}
+label{display:grid;gap:4px;font-size:14px;color:var(--mute)}
+label input,label select,label textarea{height:48px;border-radius:10px;border:1px solid var(--line);background:var(--bg);padding:0 12px;font-size:16px;color:var(--ink);width:100%;-webkit-appearance:none;appearance:none}
+label textarea{height:auto;min-height:70px;padding:10px 12px;resize:vertical}
+.check{display:flex;align-items:center;gap:10px;color:var(--ink);font-size:16px;min-height:48px}
+.check input{width:24px;height:24px;flex:none;-webkit-appearance:checkbox;appearance:auto}
+.ltr{direction:ltr;text-align:right}
+.seg{display:flex;gap:6px;flex-wrap:wrap}
+.seg button{flex:1;min-width:90px;min-height:48px;border-radius:10px;border:1px solid var(--line);background:var(--bg);cursor:pointer;font-size:15px}
+.seg button[aria-pressed=true]{background:var(--sea2);color:#fff;border-color:var(--sea2)}
+.actions{display:flex;gap:8px;margin-top:16px;flex-wrap:wrap}
+.filerow{display:flex;align-items:center;justify-content:space-between;gap:8px;background:var(--blue-bg);border-radius:10px;padding:8px 12px;font-size:15px;margin-top:10px}
+.filerow button{background:none;border:0;color:var(--link);font-weight:700;cursor:pointer;min-height:40px}
+.busy{display:flex;align-items:center;gap:10px;background:var(--orange-bg);color:var(--orange);border-radius:10px;padding:12px;margin-top:10px;font-weight:700}
+.spin{width:20px;height:20px;border:3px solid currentColor;border-top-color:transparent;border-radius:50%;animation:s 1s linear infinite;flex:none}
+@keyframes s{to{transform:rotate(360deg)}}
+@media(prefers-reduced-motion:reduce){.spin{animation:none}}
+.toast{position:fixed;top:calc(14px + env(safe-area-inset-top));left:50%;transform:translateX(-50%);background:var(--ink);color:var(--bg);padding:12px 18px;border-radius:12px;z-index:60;font-size:16px;opacity:0;transition:opacity .2s;pointer-events:none;width:max-content;max-width:calc(100% - 32px);text-align:center}
+.toast.on{opacity:1}
+.banner{background:var(--orange-bg);color:var(--orange);border-radius:12px;padding:12px;margin-bottom:10px;font-size:14px;display:flex;gap:10px;align-items:flex-start;justify-content:space-between}
+.banner button{background:none;border:0;color:inherit;font-weight:800;cursor:pointer;min-height:36px;flex:none}
+.bignum{direction:ltr;font-size:24px;font-weight:800;text-align:center;background:var(--bg);border-radius:12px;padding:12px;word-break:break-all;margin:10px 0}
+.go{display:flex;align-items:center;justify-content:center;text-decoration:none;background:var(--sea2);color:#fff;border-radius:14px;min-height:54px;font-weight:800;font-size:17px;margin-top:10px;text-align:center;padding:6px 12px}
+.go.dis{opacity:.5}
+.carriers{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:8px}
+.carriers button{min-height:46px;border-radius:10px;border:1px solid var(--line);background:var(--bg);cursor:pointer;font-size:14px}
+.carriers button[aria-pressed=true]{background:var(--sea2);color:#fff;border-color:var(--sea2)}
+.steps{margin:8px 0 0;padding-inline-start:22px;color:var(--ink);font-size:15px;line-height:1.8}
+.steps li::marker{color:var(--orange);font-weight:800}
+.pages img{display:block;width:100%;border-radius:8px;border:1px solid var(--line);margin-top:10px;background:#fff}
+.row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--line)}
+.small{font-size:14px;color:var(--mute)}
+a.link{color:var(--link);font-weight:700}
+details.help{border:1px solid var(--line);border-radius:12px;padding:0 14px;margin-top:8px}
+details.help summary{min-height:50px;display:flex;align-items:center;cursor:pointer;font-weight:700;font-size:16px;list-style:none}
+details.help summary::-webkit-details-marker{display:none}
+details.help summary::after{content:"+";margin-inline-start:auto;color:var(--link);font-size:22px}
+details.help[open] summary::after{content:"−"}
+details.help ol{margin:0 0 12px}
+#login{min-height:100vh;min-height:100dvh;background:var(--sea);color:#fff;display:flex;flex-direction:column;justify-content:center;padding:32px max(6vw,20px);position:relative;overflow:hidden}
+#login h1{font-size:40px}
+#login p{color:#cfe3ea;font-size:17px;max-width:420px}
+#login .ship{width:min(320px,80%);margin:10px 0 26px}
+.gbtn{display:flex;align-items:center;justify-content:center;gap:10px;background:#fff;color:#1f1f1f;border:0;border-radius:14px;min-height:56px;font-weight:700;font-size:17px;cursor:pointer;width:min(420px,100%)}
+.gbtn svg{width:22px;height:22px}
+#login .small{color:#cfe3ea;margin-top:14px;max-width:420px}
+@media(max-width:340px){.grid{grid-template-columns:minmax(0,1fr)}h1{font-size:24px}.carriers{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.nolink{min-height:100vh;min-height:100dvh;display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:30px;background:var(--sea);color:#fff}.nolink h1{font-size:34px;margin:0 0 14px}.nolink p{font-size:18px;color:#cfe3ea;margin:6px 0}
+</style>
+</head>
+<body>
+
+
+<div id="app" hidden>
+<header>
+  <div class="hrow">
+    <div><p class="hello" id="hello"></p><h1>دفتر البوالص</h1></div>
+    <div class="hbtns">
+      <button class="iconbtn" id="helpBtn" aria-label="المساعدة">؟</button>
+      <button class="iconbtn" id="setBtn" aria-label="الإعدادات"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg></button>
+    </div>
+  </div>
+  <div class="sync" id="sync"><span class="dot"></span><span id="syncTxt">جارٍ التحميل…</span></div>
+  <div class="stats">
+    <button class="stat" data-f="week" aria-pressed="false"><b id="s-week">0</b><span>تصل خلال ٧ أيام</span></button>
+    <button class="stat hot" data-f="collect" aria-pressed="false"><b id="s-collect">0</b><span>ناولون لم يُدفع</span></button>
+    <button class="stat" data-f="nodo" aria-pressed="false"><b id="s-nodo">0</b><span>بلا إذن تسليم</span></button>
+  </div>
+  <svg class="waves" viewBox="0 0 400 34" preserveAspectRatio="none" aria-hidden="true"><path d="M0 18 Q25 6 50 18 T100 18 T150 18 T200 18 T250 18 T300 18 T350 18 T400 18 V34 H0Z" fill="#fff"/></svg>
+</header>
+
+<main>
+  <div id="banners"></div>
+  <section class="today" id="today" hidden></section>
+  <div class="search"><input id="q" type="search" placeholder="ابحث برقم البوليصة أو اسم الزبون أو الباخرة…" aria-label="بحث" autocomplete="off"></div>
+  <div class="chips">
+    <button class="chip" data-f="active" aria-pressed="true">الجارية</button>
+    <button class="chip" data-f="stale" aria-pressed="false">تحتاج إلى متابعة</button>
+    <button class="chip" data-f="week" aria-pressed="false">تصل قريباً</button>
+    <button class="chip" data-f="arrived" aria-pressed="false">وصلت</button>
+    <button class="chip" data-f="collect" aria-pressed="false">ناولون عند الوصول</button>
+    <button class="chip" data-f="nodo" aria-pressed="false">بلا إذن تسليم</button>
+    <button class="chip" data-f="done" aria-pressed="false">تم استلامها</button>
+    <button class="chip" data-f="all" aria-pressed="false">الكل</button>
+  </div>
+  <p class="note" id="count"></p>
+  <div class="list" id="list"><div class="empty">جارٍ تحميل البوالص…</div></div>
+</main>
+
+<div class="fab">
+  <button class="btn primary" id="upBtn">+ إضافة بوليصة</button>
+  <button class="btn ghost" id="addBtn" aria-label="إضافة يدوية">كتابة يدوية</button>
+</div>
+</div>
+
+<input type="file" id="file" accept="application/pdf,image/*" hidden>
+
+<!-- bill form -->
+<div class="ov" id="dlg" hidden>
+  <form class="sheet" id="form" novalidate>
+    <h2 id="dlgTitle">بوليصة جديدة</h2>
+    <p class="hint" id="formHint"></p>
+    <div class="busy" id="busy" hidden><span class="spin"></span><span id="busyTxt">جارٍ قراءة البوليصة…</span></div>
+    <div class="filerow" id="fileRow" hidden><span id="fileTxt">البوليصة مرفقة</span><span><button type="button" id="viewFile">عرض</button> · <button type="button" id="rmFile">إزالة</button></span></div>
+    <h3>معلومات البوليصة</h3>
+    <div class="grid">
+      <label class="full">رقم البوليصة<input name="bl" class="ltr" autocomplete="off" autocapitalize="characters"></label>
+      <label>اسم الباخرة<input name="vessel" class="ltr" autocapitalize="characters"></label>
+      <label>رقم الرحلة<input name="voyage" class="ltr" autocapitalize="characters"></label>
+      <label>الخط الملاحي<input name="line"></label>
+      <label>تاريخ الوصول المتوقع<input name="eta" type="date"></label>
+      <label>ميناء التحميل<input name="pol"></label>
+      <label>ميناء التفريغ<input name="pod"></label>
+    </div>
+    <h3>الزبون والبضاعة</h3>
+    <div class="grid">
+      <label class="full">صاحب البضاعة (المرسل إليه)<input name="consignee"></label>
+      <label class="full">رقم هاتف الزبون<input name="phone" type="tel" class="ltr" inputmode="tel"></label>
+      <label class="full">الشاحن<input name="shipper"></label>
+      <label>عدد الحاويات أو الطرود<input name="qty"></label>
+      <label>أرقام الحاويات<input name="containers" class="ltr" autocapitalize="characters"></label>
+      <label class="full">نوع البضاعة<input name="goods"></label>
+    </div>
+    <h3>الناولون</h3>
+    <p class="hint">اختر: هل دُفع الناولون مسبقاً، أم يُدفع عند وصول البضاعة؟</p>
+    <div class="seg" data-k="freight">
+      <button type="button" data-v="prepaid">مدفوع مسبقاً</button>
+      <button type="button" data-v="collect">يُدفع عند الوصول</button>
+      <button type="button" data-v="">غير معروف</button>
+    </div>
+    <div class="grid" id="frRow">
+      <label>المبلغ<input name="freightAmount" inputmode="decimal" class="ltr"></label>
+      <label>العملة<input name="currency" class="ltr" placeholder="USD"></label>
+      <label class="check full" id="paidRow"><input type="checkbox" name="freightPaid"> تم دفع الناولون</label>
+    </div>
+    <h3>التسليم</h3>
+    <p class="hint">اختر الحالة الحالية، وغيّرها كلما تقدّمت المعاملة.</p>
+    <div class="seg" data-k="delivery">
+      <button type="button" data-v="none">لم يصدر إذن التسليم</button>
+      <button type="button" data-v="issued">صدر إذن التسليم</button>
+      <button type="button" data-v="delivered">تم استلام البضاعة</button>
+    </div>
+    <div class="grid"><label class="full">ملاحظات<textarea name="notes" placeholder="أي معلومة تريد تذكّرها"></textarea></label></div>
+    <div class="actions">
+      <button class="btn primary" id="saveBtn" type="submit">حفظ</button>
+      <button class="btn ghost" type="button" id="shareBtn" hidden>إرسال عبر واتساب</button>
+      <button class="btn ghost" type="button" id="cancelBtn">إلغاء</button>
+      <button class="btn danger" type="button" id="delBtn" hidden>حذف</button>
+    </div>
+  </form>
+</div>
+
+<!-- tracking -->
+<div class="ov" id="trk" hidden>
+  <div class="sheet">
+    <h2>متابعة موعد الوصول</h2>
+    <div class="bignum" id="tNum"></div>
+    <div class="seg" id="tBy"></div>
+    <p class="note" id="tCarrierNote" style="margin-top:12px"></p>
+    <div class="carriers" id="tCarriers"></div>
+    <ol class="steps">
+      <li>اضغط على الزر الأزرق في الأسفل، فيُنسخ الرقم ويُفتح موقع الشركة.</li>
+      <li>إن لم تظهر النتيجة مباشرة، الصق الرقم في خانة البحث في الموقع.</li>
+      <li>انظر إلى تاريخ الوصول (ETA)، ثم عُد إلى هنا واكتبه.</li>
+    </ol>
+    <a class="go" id="tGo" href="#" target="_blank" rel="noopener">نسخ الرقم وفتح موقع الشركة</a>
+    <div class="grid"><label class="full">تاريخ الوصول الجديد<input type="date" id="tEta"></label></div>
+    <div class="actions">
+      <button class="btn primary" id="tSave">حفظ</button>
+      <button class="btn ghost" id="tNext" hidden>حفظ والانتقال للتالية</button>
+      <button class="btn ghost" id="tClose">إغلاق</button>
+    </div>
+  </div>
+</div>
+
+<!-- file viewer -->
+<div class="ov" id="viewer" hidden>
+  <div class="sheet"><div class="hrow"><h2>صورة البوليصة</h2><button class="btn ghost" id="vClose" style="min-height:46px">إغلاق</button></div>
+  <div class="pages" id="vPages"></div></div>
+</div>
+
+<!-- help -->
+<div class="ov" id="help" hidden>
+  <div class="sheet">
+    <div class="hrow"><h2>كيف أستخدم التطبيق؟</h2><button class="btn ghost" id="hClose" style="min-height:46px">إغلاق</button></div>
+    <p class="hint">اضغط على أي سؤال لتظهر لك الخطوات.</p>
+    <details class="help"><summary>كيف أضيف بوليصة جديدة؟</summary><ol class="steps">
+      <li>اضغط على الزر البرتقالي «إضافة بوليصة» في أسفل الشاشة.</li>
+      <li>اختر «التقاط صورة» لتصوير البوليصة الورقية، أو اختر ملف PDF.</li>
+      <li>انتظر ثواني حتى يقرأ التطبيق المعلومات.</li>
+      <li>راجع الأرقام، وصحّح أي خطأ، ثم اضغط «حفظ».</li></ol></details>
+    <details class="help"><summary>كيف أعرف متى تصل الباخرة؟</summary><ol class="steps">
+      <li>اضغط على زر «متابعة» تحت البوليصة.</li>
+      <li>اضغط على الزر الأزرق، فيُفتح موقع شركة الشحن.</li>
+      <li>انظر إلى تاريخ الوصول، ثم عُد إلى التطبيق واكتبه واضغط «حفظ».</li></ol></details>
+    <details class="help"><summary>كيف أسجّل دفع الناولون أو إذن التسليم؟</summary><ol class="steps">
+      <li>اضغط على البوليصة لفتحها.</li>
+      <li>في قسم «الناولون» ضع علامة على «تم دفع الناولون».</li>
+      <li>في قسم «التسليم» اختر الحالة الجديدة، ثم اضغط «حفظ».</li></ol></details>
+    <details class="help"><summary>كيف أبحث عن بوليصة؟</summary><ol class="steps">
+      <li>اكتب في خانة البحث جزءاً من رقم البوليصة، أو اسم الزبون، أو اسم الباخرة.</li>
+      <li>تظهر النتائج فوراً، فاضغط على البوليصة المطلوبة.</li></ol></details>
+    <details class="help"><summary>كيف أرسل معلومات بوليصة لأحد؟</summary><ol class="steps">
+      <li>افتح البوليصة.</li>
+      <li>اضغط «إرسال عبر واتساب»، ثم اختر الشخص.</li></ol></details>
+    <details class="help"><summary>هل تضيع بياناتي إذا تغيّر الهاتف؟</summary><ol class="steps">
+      <li>لا. تُحفظ البوالص في جدول Google تلقائياً، لا في الهاتف.</li>
+      <li>على الهاتف الجديد افتح رابط التطبيق نفسه، فتظهر البوالص كلّها.</li></ol></details>
+  </div>
+</div>
+
+<!-- name -->
+<div class="ov mid" id="nameDlg" hidden>
+  <div class="sheet">
+    <h2>أهلاً وسهلاً</h2>
+    <p class="hint">ما الاسم الذي تحب أن نناديك به؟</p>
+    <div class="grid"><label class="full">الاسم<input id="nameIn" autocomplete="given-name"></label></div>
+    <div class="actions"><button class="btn primary" id="nameSave">متابعة</button></div>
+  </div>
+</div>
+
+<!-- settings -->
+<div class="ov" id="settings" hidden>
+  <div class="sheet">
+    <div class="hrow"><h2>الإعدادات</h2><button class="btn ghost" id="sClose" style="min-height:46px">إغلاق</button></div>
+    <h3>الاسم</h3>
+    <div class="grid"><label class="full">الاسم الذي يظهر في الترحيب<input id="sName"></label></div>
+    <h3>التنبيه اليومي بالبريد</h3>
+    <p class="small">يصلك كل يوم الساعة 8 صباحاً بريد فيه البوالص التي تحتاج إلى عمل: ما يصل اليوم أو غداً، وما وصل بلا إذن تسليم، والناولون الذي لم يُدفع.</p>
+    <div class="grid"><label class="full">البريد الذي يصله التنبيه<input id="sEmail" class="ltr" type="email" autocomplete="email" inputmode="email" placeholder="name@gmail.com"></label></div>
+    <h3>حجم الخط</h3>
+    <div class="seg" id="fontSeg"><button type="button" data-v="normal">عادي</button><button type="button" data-v="big">كبير</button></div>
+        <h3>القراءة التلقائية للبوليصة</h3>
+    <p class="small">تحتاج إلى مفتاح Gemini مجاني من <a class="link" href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">Google AI Studio</a>. يُحفظ المفتاح في الجدول، ولا يراه أحد غيرك.</p>
+    <div class="grid">
+      <label class="full">مفتاح Gemini<input id="gKey" class="ltr" type="password" autocomplete="off" placeholder="AIza…"></label>
+      <label class="full">النموذج<input id="gModel" class="ltr" autocomplete="off"></label>
+    </div>
+    <div class="actions"><button class="btn sea" id="gSave">حفظ المفتاح</button><button class="btn ghost" id="gTest">تجربة المفتاح</button></div>
+    <h3>الجدول والنسخ الاحتياطية</h3>
+    <p class="small">كل بوليصة محفوظة سطراً في جدول Google، ويحتفظ Google تلقائياً بالنسخ السابقة من الجدول. يمكن فتح الجدول من الحاسوب وطباعته.</p>
+    <div class="actions"><button class="btn ghost" id="openSheet">فتح الجدول</button></div>
+    <h3>إضافة التطبيق إلى الشاشة</h3>
+    <p class="small" id="installTxt"></p>
+    <button class="btn sea" id="installBtn" hidden>تثبيت التطبيق</button>
+    <p class="small" style="margin-top:18px" id="ver"></p>
+  </div>
+</div>
+
+<div class="ov mid" id="ask" hidden>
+  <div class="sheet"><h2 id="askTxt">هل أنت متأكد؟</h2><p class="note" id="askSub"></p>
+  <div class="actions"><button class="btn danger" id="askYes">نعم، احذف</button><button class="btn ghost" id="askNo">لا، تراجع</button></div></div>
+</div>
+<div class="toast" id="toast" role="status"></div>
+
+<script type="module" src="app.js"></script>
+</body>
+</html>
