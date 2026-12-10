@@ -1,5 +1,5 @@
 // Offline support: the app shell is cached, so the app opens without internet.
-const CACHE = 'dafter-v2.2.0';
+const CACHE = 'dafter-v2.3.0';
 const SHELL = ['./', 'index.html', 'app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
   'fonts/Tajawal-Regular.ttf', 'fonts/Tajawal-Bold.ttf', 'fonts/Tajawal-ExtraBold.ttf'];

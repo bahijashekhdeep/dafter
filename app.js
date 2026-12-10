@@ -1,4 +1,4 @@
-const VERSION = '2.2.0';
+const VERSION = '2.3.0';
 const PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/';
 const DEFAULT_MODEL = 'gemini-flash-latest';
 
@@ -59,7 +59,12 @@ function sheetStore() {
     if (busy || !queue.length) return;
     busy = true;
     try {
-      while (queue.length) { const [fn, arg] = queue[0]; await run(fn, arg); queue.shift(); save(); online = true; emit(); }
+      while (queue.length) {
+        const [fn, arg] = queue[0]; const v = await run(fn, arg); queue.shift();
+        // The sheet already had this bill number (saved twice, or from another phone): drop the extra copy here too.
+        if (fn === 'api_put' && v === 'dup') { local = local.filter(b => b.id !== arg.id); if (arg.fileId) queue.push(['api_delFile', arg.fileId]); if (s.onDup) s.onDup(arg); setTimeout(() => { if (!queue.length) refresh(); }, 500); }
+        save(); online = true; emit();
+      }
     } catch (e) { console.error(e); online = false; emit(); setTimeout(flush, 15000); }
     finally { busy = false; }
   }
@@ -257,16 +262,20 @@ async function onFile(file) {
   openForm({}, true);
   const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
   const busy = t => { $('#busyTxt').textContent = t; $('#busy').hidden = false; };
+  const canRead = settings.hasKey && navigator.onLine;
+  // A PDF is sent to Gemini as it is, so the reading starts at once while its pages are being prepared.
+  const early = canRead && isPdf && file.size < 8e6 ? readBill(file, true, []).then(v => ({ v }), e => ({ e })) : null;
   try {
-    busy('جارٍ تجهيز الملف…');
+    busy(early ? 'جارٍ قراءة البوليصة… انتظر قليلاً' : 'جارٍ تجهيز الملف…');
     const images = isPdf ? await pdfToImages(file) : [await imageToJpeg(file)];
     pendingPages = await Promise.all(images.map(blobToURL));
     if (editing.fileId && editing.fileId !== 'new' && !editing._oldFile) editing._oldFile = editing.fileId;
     editing.fileId = 'new'; editing.filePages = pendingPages.length; showFile();
     if (settings.hasKey) {
-      if (!navigator.onLine) { $('#formHint').textContent = 'لا يوجد إنترنت الآن، لذلك لم تُقرأ البوليصة تلقائياً. اكتب رقم البوليصة على الأقل، ثم اضغط «حفظ».'; return; }
+      if (!canRead) { $('#formHint').textContent = 'لا يوجد إنترنت الآن، لذلك لم تُقرأ البوليصة تلقائياً. اكتب رقم البوليصة على الأقل، ثم اضغط «حفظ».'; return; }
       busy('جارٍ قراءة البوليصة… انتظر قليلاً');
-      const got = await readBill(file, isPdf, images);
+      let got;
+      if (early) { const r = await early; if (r.e) throw r.e; got = r.v; } else got = await readBill(file, isPdf, images);
       fillForm(got, true);
       $('#formHint').textContent = 'قرأ التطبيق البوليصة. راجع المعلومات، وصحّح أي خطأ، ثم اضغط «حفظ» في الأسفل.';
       const dup = findDup(got.bl, editing.id);
@@ -336,12 +345,18 @@ F.addEventListener('submit', async e => {
   o.freightPaid = o.freight === 'collect' && F.elements.freightPaid.checked;
   if (!o.bl) { toast('اكتب رقم البوليصة أولاً'); F.elements.bl.focus(); return; }
   const dup = findDup(o.bl, o.id); if (dup) { warnDup(dup); return; }
+  if (saving) return;
   const isNew = !o.id, now = Date.now(); if (isNew) { o.id = newId(); o.createdAt = now; } o.updatedAt = now;
+  // Saving a photo takes a few seconds; the button stays locked so a second tap cannot save the bill twice.
+  saving = true; $('#saveBtn').disabled = true; $('#saveBtn').textContent = 'جارٍ الحفظ…';
+  try {
   if (pendingPages) { try { toast('جارٍ حفظ صورة البوليصة…'); o.fileId = await store.putFile(pendingPages); o.filePages = pendingPages.length; if (!o.fileId) throw new Error('no file'); } catch (err) { toast('تعذّر حفظ الملف المرفق، وحُفظت البوليصة بدونه'); delete o.fileId; delete o.filePages; } }
   if (editing._oldFile && editing._oldFile !== o.fileId) store.delFile(editing._oldFile);
   delete o._oldFile;
   store.put(o); hide('#dlg'); toast(isNew ? 'تم حفظ البوليصة بنجاح' + ya() + ' ✓' : 'تم حفظ التعديلات ✓');
+  } finally { saving = false; $('#saveBtn').disabled = false; $('#saveBtn').textContent = 'حفظ'; }
 });
+let saving = false;
 $('#cancelBtn').onclick = () => hide('#dlg');
 $('#rmFile').onclick = () => { if (!editing._oldFile && !pendingPages) editing._oldFile = editing.fileId; delete editing.fileId; delete editing.filePages; pendingPages = null; showFile(); };
 $('#viewFile').onclick = async () => {
@@ -545,6 +560,7 @@ function badLink() {
   if (!CFG || !okUrl(CFG.u)) { badLink(); return; }
   $('#fabNote').hidden = isIOS();
   store = sheetStore();
+  store.onDup = b => toast('البوليصة ⁦' + b.bl + '⁩ كانت محفوظة من قبل، فلم تُحفظ مرة ثانية');
   $('#app').hidden = false; banners(); syncState = 'load'; renderHello(); renderSync();
   store.listen((list, meta) => { bills = list; syncState = meta.offline ? 'offline' : meta.pending ? 'pending' : 'ok'; render(); renderSync(); });
   store.getSettings().then(s => {
