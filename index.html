@@ -22,7 +22,10 @@
 @media(prefers-color-scheme:dark){:root{--bg:#0b1a20;--card:#12262e;--ink:#e4eef1;--mute:#8fa7b1;--sea2:#13718a;--link:#7fd0e3;--line:#223c46;
 --orange:#ff8a57;--orange-bg:#3a2216;--green:#5fd39a;--green-bg:#14321f;--blue-bg:#163440;--red:#ff8a80;--red-bg:#3a1714;--shadow:rgba(0,0,0,.5)}}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
-html{-webkit-text-size-adjust:100%}
+html{-webkit-text-size-adjust:100%;overflow-x:hidden}
+/* long names glued without spaces (as on real bills) must wrap, never push the page wider than the phone */
+body,input,textarea{overflow-wrap:anywhere}
+main,.list,.bill,.top>div,.cl>div,.today{min-width:0}
 body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Tajawal,"Noto Sans Arabic",system-ui,sans-serif;overflow-x:hidden;padding-bottom:calc(160px + env(safe-area-inset-bottom))}
 body.big{zoom:1.15}
 button,input,select,textarea{font:inherit;color:inherit}
@@ -64,7 +67,7 @@ main{max-width:720px;margin:0 auto;padding:14px max(4vw,16px)}
 :focus-visible{outline:3px solid var(--orange);outline-offset:2px}
 .top{display:flex;justify-content:space-between;align-items:flex-start;gap:10px}
 .bl{font-weight:800;font-size:19px;direction:ltr;unicode-bidi:isolate;letter-spacing:.3px;word-break:break-all;text-align:right}
-.who{color:var(--mute);font-size:15px}
+.who{color:var(--mute);font-size:15px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .eta{flex:none;text-align:center;border-radius:10px;padding:4px 10px;background:var(--blue-bg);font-size:13px;white-space:nowrap}
 .eta b{display:block;font-size:17px}
 .eta.soon{background:var(--orange-bg);color:var(--orange)}
@@ -88,6 +91,8 @@ main{max-width:720px;margin:0 auto;padding:14px max(4vw,16px)}
 .btn:disabled{opacity:.5}
 .primary{background:var(--orange);color:#fff;flex:1}
 .fab .primary{box-shadow:0 6px 20px rgba(217,86,31,.35)}
+.fab .btn{white-space:nowrap;padding:0 14px}
+@media(max-width:380px){.fab .btn{padding:0 10px;font-size:15px}.fab{width:calc(100% - 20px)}}
 .ghost{background:var(--card);border:1px solid var(--line)}
 .fab .ghost{box-shadow:0 6px 20px var(--shadow)}
 .fab{flex-wrap:wrap}

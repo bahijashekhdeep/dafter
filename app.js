@@ -1,4 +1,4 @@
-const VERSION = '2.4.1';
+const VERSION = '2.4.2';
 const PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/';
 const DEFAULT_MODEL = 'gemini-flash-latest';
 
@@ -270,8 +270,8 @@ async function pdfToImages(file, maxPages = 3) {
 }
 const PROMPT = `هذه بوليصة شحن بحري (Bill of Lading)، قد تكون بالإنكليزية أو العربية، وقد تكون مصوّرة بالهاتف.
 استخرج الحقول التالية وأعد JSON فقط بهذا الشكل:
-{"bl":"رقم البوليصة B/L No","vessel":"اسم الباخرة","voyage":"رقم الرحلة","line":"الخط الملاحي/شركة الشحن","pol":"ميناء التحميل","pod":"ميناء التفريغ","consignee":"المرسل إليه","shipper":"الشاحن","qty":"عدد الحاويات أو الطرود مع نوعها مثل 2x40HC","containers":"أرقام الحاويات مفصولة بفواصل","goods":"وصف البضاعة باختصار","eta":"تاريخ الوصول المتوقع بصيغة YYYY-MM-DD إن وُجد وإلا فارغ","freight":"prepaid أو collect أو فارغ","freightAmount":"مبلغ الناولون رقماً إن وُجد","currency":"عملة الناولون"}
-قواعد: FREIGHT PREPAID = prepaid، FREIGHT COLLECT أو PAYABLE AT DESTINATION = collect. لا تخترع أي قيمة غير مكتوبة، اترك الحقل "". اكتب الأسماء كما هي مكتوبة.`;
+{"bl":"رقم البوليصة B/L No","vessel":"اسم الباخرة","voyage":"رقم الرحلة","line":"الخط الملاحي/شركة الشحن","pol":"ميناء التحميل","pod":"ميناء التفريغ","consignee":"اسم المرسل إليه فقط، بلا العنوان والهاتف","shipper":"الشاحن","qty":"عدد الحاويات أو الطرود مع نوعها مثل 2x40HC","containers":"أرقام الحاويات مفصولة بفواصل","goods":"وصف البضاعة باختصار","eta":"تاريخ الوصول المتوقع بصيغة YYYY-MM-DD إن وُجد وإلا فارغ","freight":"prepaid أو collect أو فارغ","freightAmount":"مبلغ الناولون رقماً إن وُجد","currency":"عملة الناولون"}
+قواعد: FREIGHT PREPAID = prepaid، FREIGHT COLLECT أو PAYABLE AT DESTINATION = collect. لا تخترع أي قيمة غير مكتوبة، اترك الحقل "". اكتب الأسماء كما هي مكتوبة، وضع مسافة بين الكلمات إذا كانت على سطرين.`;
 const KEYS = ['bl', 'vessel', 'voyage', 'line', 'pol', 'pod', 'consignee', 'shipper', 'qty', 'containers', 'goods', 'eta', 'freight', 'freightAmount', 'currency'];
 
 // Gemini is asked by the sheet, not by the phone: it works where Gemini is blocked, and the key never reaches the phone.
