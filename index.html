@@ -23,7 +23,7 @@
 --orange:#ff8a57;--orange-bg:#3a2216;--green:#5fd39a;--green-bg:#14321f;--blue-bg:#163440;--red:#ff8a80;--red-bg:#3a1714;--shadow:rgba(0,0,0,.5)}}
 *{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
 html{-webkit-text-size-adjust:100%}
-body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Tajawal,"Noto Sans Arabic",system-ui,sans-serif;overflow-x:hidden;padding-bottom:calc(110px + env(safe-area-inset-bottom))}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 Tajawal,"Noto Sans Arabic",system-ui,sans-serif;overflow-x:hidden;padding-bottom:calc(160px + env(safe-area-inset-bottom))}
 body.big{zoom:1.15}
 button,input,select,textarea{font:inherit;color:inherit}
 [hidden]{display:none!important}
@@ -87,6 +87,9 @@ main{max-width:720px;margin:0 auto;padding:14px max(4vw,16px)}
 .fab .primary{box-shadow:0 6px 20px rgba(217,86,31,.35)}
 .ghost{background:var(--card);border:1px solid var(--line)}
 .fab .ghost{box-shadow:0 6px 20px var(--shadow)}
+.fab{flex-wrap:wrap}
+.fabnote{flex-basis:100%;margin:0;padding:5px 10px;border-radius:10px;background:var(--card,#fff);box-shadow:0 4px 14px var(--shadow);font-size:14px;line-height:1.5;text-align:center;color:var(--ink)}
+.fabnote[hidden]{display:none}
 .sea{background:var(--sea2);color:#fff}
 .danger{background:var(--red-bg);color:var(--red)}
 .ov{position:fixed;inset:0;background:rgba(4,20,26,.55);z-index:30;display:flex;align-items:flex-end;justify-content:center}
@@ -188,6 +191,7 @@ details.help ol{margin:0 0 12px}
 <div class="fab">
   <button class="btn primary" id="upBtn">+ إضافة بوليصة</button>
   <button class="btn ghost" id="addBtn" aria-label="إضافة يدوية">كتابة يدوية</button>
+  <p class="fabnote" id="fabNote">من واتساب: «مشاركة» ← «دفتر البوالص»</p>
 </div>
 </div>
 
@@ -282,15 +286,24 @@ details.help ol{margin:0 0 12px}
   <div class="sheet">
     <div class="hrow"><h2>كيف أستخدم التطبيق؟</h2><button class="btn ghost" id="hClose" style="min-height:46px">إغلاق</button></div>
     <p class="hint">اضغط على أي سؤال لتظهر لك الخطوات.</p>
-    <details class="help"><summary>كيف أضيف بوليصة جديدة؟</summary><ol class="steps">
+    <details class="help"><summary>كيف أضيف بوليصة وصلتني على واتساب؟</summary><ol class="steps">
+      <li>افتح المحادثة في واتساب، واضغط ضغطة طويلة على ملف البوليصة.</li>
+      <li>اضغط على زر «مشاركة» في الأعلى (ثلاث نقاط موصولة)، أو على ⋮ ثم «مشاركة».</li>
+      <li>اختر «دفتر البوالص» من قائمة التطبيقات.</li>
+      <li>انتظر ثواني حتى يقرأ التطبيق المعلومات، ثم راجعها واضغط «حفظ».</li>
+      <li>تعمل الطريقة نفسها من تطبيق الماسح الضوئي (السكانر) أو من أي تطبيق فيه زر «مشاركة».</li></ol></details>
+    <details class="help"><summary>كيف أضيف بوليصة ورقية؟</summary><ol class="steps">
       <li>اضغط على الزر البرتقالي «إضافة بوليصة» في أسفل الشاشة.</li>
-      <li>اختر «التقاط صورة» لتصوير البوليصة الورقية، أو اختر ملف PDF.</li>
+      <li>اختر «التقاط صورة» لتصوير البوليصة الورقية.</li>
       <li>انتظر ثواني حتى يقرأ التطبيق المعلومات.</li>
       <li>راجع الأرقام، وصحّح أي خطأ، ثم اضغط «حفظ».</li></ol></details>
     <details class="help"><summary>كيف أعرف متى تصل الباخرة؟</summary><ol class="steps">
       <li>اضغط على زر «متابعة» تحت البوليصة.</li>
       <li>اضغط على الزر الأزرق، فيُفتح موقع شركة الشحن.</li>
       <li>انظر إلى تاريخ الوصول، ثم عُد إلى التطبيق واكتبه واضغط «حفظ».</li></ol></details>
+    <details class="help"><summary>ماذا لو أضفت البوليصة نفسها مرتين؟</summary><ol class="steps">
+      <li>لا تُحفظ البوليصة مرتين. إذا كان رقمها محفوظاً من قبل، يخبرك التطبيق فوراً.</li>
+      <li>اضغط «افتح البوليصة المحفوظة» لتراها، أو «إلغاء».</li></ol></details>
     <details class="help"><summary>كيف أسجّل دفع الناولون أو إذن التسليم؟</summary><ol class="steps">
       <li>اضغط على البوليصة لفتحها.</li>
       <li>في قسم «الناولون» ضع علامة على «تم دفع الناولون».</li>

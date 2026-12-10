@@ -1,4 +1,4 @@
-const VERSION = '2.1.2';
+const VERSION = '2.2.0';
 const PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/';
 const DEFAULT_MODEL = 'gemini-flash-latest';
 
@@ -152,7 +152,7 @@ function render() {
   if (!rows.length) {
     $('#list').innerHTML = bills.length
       ? `<div class="empty">${q ? 'لم نجد بوليصة بهذا البحث. تأكّد من الرقم أو الاسم.' : 'لا توجد بوالص في هذا القسم.'}</div>`
-      : `<div class="empty">أهلاً بك${esc(ya())}.<br>لا توجد بوالص بعد.<br>اضغط على الزر البرتقالي <b>«إضافة بوليصة»</b> في الأسفل،<br>ثم صوّر البوليصة أو اختر ملف PDF.</div>`;
+      : `<div class="empty">أهلاً بك${esc(ya())}.<br>لا توجد بوالص بعد.<br>اضغط على الزر البرتقالي <b>«إضافة بوليصة»</b> في الأسفل،<br>ثم صوّر البوليصة الورقية.<br><br>وإذا وصلتك البوليصة على واتساب: افتحها هناك، ثم اضغط <b>«مشاركة»</b> واختر <b>«دفتر البوالص»</b>.</div>`;
     return;
   }
   $('#list').innerHTML = rows.map(b => {
@@ -269,11 +269,32 @@ async function onFile(file) {
       const got = await readBill(file, isPdf, images);
       fillForm(got, true);
       $('#formHint').textContent = 'قرأ التطبيق البوليصة. راجع المعلومات، وصحّح أي خطأ، ثم اضغط «حفظ» في الأسفل.';
+      const dup = findDup(got.bl, editing.id);
+      if (dup) warnDup(dup);
     } else $('#formHint').textContent = 'أُرفقت البوليصة. اكتب رقمها على الأقل، ثم اضغط «حفظ» في الأسفل.';
   } catch (e) {
     console.error(e);
     $('#formHint').textContent = 'لم يتمكّن التطبيق من قراءة البوليصة هذه المرة. اكتب رقمها على الأقل، ثم اضغط «حفظ».';
   } finally { $('#busy').hidden = true; }
+}
+
+/* ---------- the same bill twice ---------- */
+// Bill numbers are compared without spaces, dashes or letter case, so "MSCU 123-4" and "mscu1234" are the same bill.
+const blKey = s => String(s || '').toUpperCase().replace(/[\s\-_./]/g, '');
+const findDup = (bl, id) => { const k = blKey(bl); return k ? bills.find(x => blKey(x.bl) === k && x.id !== id) : null; };
+function warnDup(dup) {
+  ask('هذه البوليصة محفوظة من قبل' + ya(), 'رقمها ⁦' + dup.bl + '⁩' +(dup.consignee ? '، لصاحب البضاعة ' + dup.consignee : '') + '. لا حاجة إلى حفظها مرة ثانية.',
+    'افتح البوليصة المحفوظة', 'إلغاء', false,
+    () => { pendingPages = null; hide('#dlg'); openForm(dup); },
+    () => { pendingPages = null; hide('#dlg'); });
+}
+// One clear question that stays on screen until a button is pressed.
+let askYesFn = null, askNoFn = null;
+function ask(title, sub, yes, no, danger, onYes, onNo) {
+  $('#askTxt').textContent = title; $('#askSub').textContent = sub || '';
+  $('#askYes').textContent = yes; $('#askNo').textContent = no;
+  $('#askYes').className = 'btn ' + (danger ? 'danger' : 'primary');
+  askYesFn = onYes; askNoFn = onNo || null; show('#ask');
 }
 
 /* ---------- form ---------- */
@@ -314,7 +335,7 @@ F.addEventListener('submit', async e => {
   o.bl = o.bl.toUpperCase().replace(/\s+/g, '');
   o.freightPaid = o.freight === 'collect' && F.elements.freightPaid.checked;
   if (!o.bl) { toast('اكتب رقم البوليصة أولاً'); F.elements.bl.focus(); return; }
-  if (bills.find(x => (x.bl || '').toUpperCase() === o.bl && x.id !== o.id)) { toast('هذه البوليصة موجودة مسبقاً. ابحث عنها في القائمة.'); return; }
+  const dup = findDup(o.bl, o.id); if (dup) { warnDup(dup); return; }
   const isNew = !o.id, now = Date.now(); if (isNew) { o.id = newId(); o.createdAt = now; } o.updatedAt = now;
   if (pendingPages) { try { toast('جارٍ حفظ صورة البوليصة…'); o.fileId = await store.putFile(pendingPages); o.filePages = pendingPages.length; if (!o.fileId) throw new Error('no file'); } catch (err) { toast('تعذّر حفظ الملف المرفق، وحُفظت البوليصة بدونه'); delete o.fileId; delete o.filePages; } }
   if (editing._oldFile && editing._oldFile !== o.fileId) store.delFile(editing._oldFile);
@@ -332,9 +353,10 @@ $('#viewFile').onclick = async () => {
   } catch (e) { $('#vPages').innerHTML = '<p class="note">تعذّر فتح الملف. تأكّد من الاتصال بالإنترنت.</p>'; }
 };
 $('#vClose').onclick = () => hide('#viewer');
-$('#delBtn').onclick = () => { $('#askTxt').textContent = 'هل تريد حذف البوليصة ' + (editing.bl || '') + '؟'; $('#askSub').textContent = 'لا يمكن استرجاعها بعد الحذف.'; show('#ask'); };
-$('#askNo').onclick = () => hide('#ask');
-$('#askYes').onclick = () => { hide('#ask'); if (editing.fileId) store.delFile(editing.fileId); store.del(editing.id); hide('#dlg'); toast('تم حذف البوليصة'); };
+$('#delBtn').onclick = () => ask('هل تريد حذف البوليصة ⁦' + (editing.bl || '') + '⁩؟', 'لا يمكن استرجاعها بعد الحذف.', 'نعم، احذف', 'لا، تراجع', true,
+  () => { if (editing.fileId) store.delFile(editing.fileId); store.del(editing.id); hide('#dlg'); toast('تم حذف البوليصة'); });
+$('#askNo').onclick = () => { hide('#ask'); const f = askNoFn; askNoFn = askYesFn = null; if (f) f(); };
+$('#askYes').onclick = () => { hide('#ask'); const f = askYesFn; askNoFn = askYesFn = null; if (f) f(); };
 
 /* ---------- share ---------- */
 function billText(b) {
@@ -521,6 +543,7 @@ function badLink() {
   if ('serviceWorker' in navigator && location.protocol === 'https:') navigator.serviceWorker.register('sw.js').catch(() => { });
   const okUrl = u => /^https:\/\/script\.google\.com\/.+\/exec$/.test(u) || (location.hostname === 'localhost' && /^http:\/\/localhost:\d+\/exec$/.test(u));
   if (!CFG || !okUrl(CFG.u)) { badLink(); return; }
+  $('#fabNote').hidden = isIOS();
   store = sheetStore();
   $('#app').hidden = false; banners(); syncState = 'load'; renderHello(); renderSync();
   store.listen((list, meta) => { bills = list; syncState = meta.offline ? 'offline' : meta.pending ? 'pending' : 'ok'; render(); renderSync(); });
