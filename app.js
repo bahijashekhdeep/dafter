@@ -1,4 +1,4 @@
-const VERSION = '2.4.0';
+const VERSION = '2.4.1';
 const PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/';
 const DEFAULT_MODEL = 'gemini-flash-latest';
 
@@ -40,15 +40,21 @@ function readCfg() {
 }
 const CFG = readCfg();
 function sheetStore() {
+  // A weak connection can hang for minutes, so every request gives up after a while (reading and photos get longer).
   const run = async (fn, ...a) => {
-    const r = await fetch(CFG.u, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: fn.replace(/^api_/, ''), k: CFG.k, a }) });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    const j = await r.json();
-    if (j.err) { if (j.err === 'الرابط غير صحيح') badLink(); throw new Error(j.err); }
-    return j.v;
+    const ctl = new AbortController(), slow = /read|File/.test(fn);
+    const timer = setTimeout(() => ctl.abort(), slow ? 100000 : 40000);
+    try {
+      const r = await fetch(CFG.u, { method: 'POST', signal: ctl.signal, headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ fn: fn.replace(/^api_/, ''), k: CFG.k, a }) });
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      const j = await r.json();
+      if (j.err) { if (j.err === 'الرابط غير صحيح') badLink(); const er = new Error(j.err); er.server = true; throw er; }
+      return j.v;
+    } catch (e) { if (e.name === 'AbortError') throw new Error('انقطع الاتصال أو كان بطيئاً جداً'); throw e; }
+    finally { clearTimeout(timer); }
   };
   const QK = 'dafter-queue', CK = 'dafter-cache';
-  let cb = null, local = [], queue = [], busy = false, online = true;
+  let cb = null, local = [], queue = [], busy = false, online = true, changes = 0;
   try { local = JSON.parse(lsGet(CK) || '[]'); queue = JSON.parse(lsGet(QK) || '[]'); } catch (e) { }
   const save = () => { lsSet(CK, JSON.stringify(local)); lsSet(QK, JSON.stringify(queue)); };
   const emit = () => cb && !gone() && cb(local, { pending: queue.length > 0, offline: !online });
@@ -60,7 +66,16 @@ function sheetStore() {
     busy = true;
     try {
       while (queue.length) {
-        const [fn, arg] = queue[0]; const v = await run(fn, arg); queue.shift();
+        const item = queue[0], [fn, arg] = item; let v;
+        try { v = await run(fn, arg); }
+        catch (e) {
+          // The sheet answered but refused this change (not a connection problem): after 3 refusals it is dropped, so it cannot block the others.
+          if (!e.server || /lock|timeout|limit|service|busy/i.test(e.message)) throw e;
+          item[2] = (item[2] || 0) + 1; console.error(e);
+          if (item[2] < 3) throw e;
+          queue.shift(); save(); continue;
+        }
+        queue.shift();
         // The sheet already had this bill number (saved twice, or from another phone): drop the extra copy here too.
         if (fn === 'api_put' && v === 'dup') { local = local.filter(b => b.id !== arg.id); if (arg.fileId) queue.push(['api_delFile', arg.fileId]); if (s.onDup) s.onDup(arg); setTimeout(() => { if (!queue.length) refresh(); }, 500); }
         save(); online = true; emit();
@@ -70,13 +85,15 @@ function sheetStore() {
   }
   async function refresh() {
     try {
+      const at = changes;
       const r = await run('api_list'); online = true; s.sheetUrl = r.sheetUrl || '';
       firstSettings(r.settings || {});
-      if (!queue.length) { local = r.bills; save(); }
+      // A change made while the list was on its way is newer than the list, so the list waits for the next refresh.
+      if (!queue.length && at === changes) { local = r.bills; save(); }
       emit(); return r;
     } catch (e) { console.error(e); online = false; firstSettings(JSON.parse(lsGet('dafter-settings') || '{}')); emit(); }
   }
-  const enqueue = (fn, arg) => { queue.push([fn, arg]); save(); emit(); flush(); };
+  const enqueue = (fn, arg) => { changes++; queue.push([fn, arg]); save(); emit(); flush(); };
   s.listen = f => {
     cb = f; emit(); refresh().then(flush);
     setInterval(() => { if (!document.hidden) { flush(); if (!queue.length) refresh(); } }, 60000);
@@ -224,7 +241,7 @@ function getPdf() {
     .catch(e => { pdfReady = null; throw e; });
   return pdfReady;
 }
-// Each page is saved as one Firestore document (max 1 MB), so keep every JPEG under ~650 KB.
+// Keep every page under ~650 KB, so saving the photos stays quick on a weak connection.
 async function canvasBlob(c) {
   for (const q of [.72, .55, .4]) { const b = await new Promise(r => c.toBlob(r, 'image/jpeg', q)); if (b.size < 650000) return b; }
   const s = document.createElement('canvas'); s.width = Math.round(c.width * .7); s.height = Math.round(c.height * .7);
@@ -275,6 +292,7 @@ let pendingPages = null; // pages of the attachment being added, saved on "حف�
 async function onFile(file) {
   if (!file) return;
   openForm({}, true);
+  const me = editing, still = () => editing === me && !$('#dlg').hidden; // the form may be closed while the bill is read
   const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
   const busy = t => { $('#busyTxt').textContent = t; $('#busy').hidden = false; };
   const canRead = settings.hasKey && navigator.onLine;
@@ -283,7 +301,9 @@ async function onFile(file) {
   try {
     busy(early ? 'جارٍ قراءة البوليصة… انتظر قليلاً' : 'جارٍ تجهيز الملف…');
     const images = isPdf ? await pdfToImages(file) : [await imageToJpeg(file)];
-    pendingPages = await Promise.all(images.map(blobToURL));
+    const pages = await Promise.all(images.map(blobToURL));
+    if (!still()) return;
+    pendingPages = pages;
     if (editing.fileId && editing.fileId !== 'new' && !editing._oldFile) editing._oldFile = editing.fileId;
     editing.fileId = 'new'; editing.filePages = pendingPages.length; showFile();
     if (settings.hasKey) {
@@ -291,6 +311,7 @@ async function onFile(file) {
       busy('جارٍ قراءة البوليصة… انتظر قليلاً');
       let got;
       if (early) { const r = await early; if (r.e) throw r.e; got = r.v; } else got = await readBill(file, isPdf, images);
+      if (!still()) return;
       fillForm(got, true);
       $('#formHint').textContent = 'قرأ التطبيق البوليصة. راجع المعلومات، وصحّح أي خطأ، ثم اضغط «حفظ» في الأسفل.';
       const dup = findDup(got.bl, editing.id);
@@ -298,8 +319,9 @@ async function onFile(file) {
     } else $('#formHint').textContent = 'أُرفقت البوليصة. اكتب رقمها على الأقل، ثم اضغط «حفظ» في الأسفل.';
   } catch (e) {
     console.error(e);
+    if (!still()) return;
     $('#formHint').textContent = 'لم يتمكّن التطبيق من قراءة البوليصة هذه المرة. اكتب رقمها على الأقل، ثم اضغط «حفظ».';
-  } finally { $('#busy').hidden = true; }
+  } finally { if (editing === me) $('#busy').hidden = true; }
 }
 
 /* ---------- the same bill twice ---------- */
@@ -497,7 +519,7 @@ function askName() {
 $('#nameSave').onclick = () => {
   const n = $('#nameIn').value.trim(); if (!n) { toast('اكتب اسمك من فضلك'); return; }
   settings = Object.assign({}, settings, { name: n }); store.setSettings(settings); hide('#nameDlg'); renderHello(); render();
-  toast('أهلاً وسهلاً يا ' + n);
+  toast('أهلاً وسهلاً يا ' + n); openShared();
 };
 
 /* ---------- settings, export, import ---------- */
@@ -594,7 +616,6 @@ function badLink() {
   store.getSettings().then(s => {
     if (gone()) return;
     settings = s || {}; lsSet('dafter-settings', JSON.stringify(settings)); applyFont(); lsSet('dafter-font', settings.font || 'normal'); renderHello(); render();
-    if (!userName()) askName();
-    openShared();
+    if (!userName()) askName(); else openShared();
   });
 })();
