@@ -1,4 +1,4 @@
-const VERSION = '2.4.2';
+const VERSION = '2.5.0';
 const PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/';
 const DEFAULT_MODEL = 'gemini-flash-latest';
 
@@ -242,20 +242,24 @@ function getPdf() {
   return pdfReady;
 }
 // Keep every page under ~650 KB, so saving the photos stays quick on a weak connection.
-async function canvasBlob(c) {
-  for (const q of [.72, .55, .4]) { const b = await new Promise(r => c.toBlob(r, 'image/jpeg', q)); if (b.size < 650000) return b; }
+async function canvasBlob(c, limit = 650000) {
+  for (const q of limit < 650000 ? [.6, .5, .4] : [.72, .55, .4]) { const b = await new Promise(r => c.toBlob(r, 'image/jpeg', q)); if (b.size < limit) return b; }
   const s = document.createElement('canvas'); s.width = Math.round(c.width * .7); s.height = Math.round(c.height * .7);
   s.getContext('2d').drawImage(c, 0, 0, s.width, s.height); return new Promise(r => s.toBlob(r, 'image/jpeg', .5));
 }
-async function imageToJpeg(file, max = 1600) {
+async function imageToJpeg(file, max = 1600, limit) {
   let src;
   try { src = await createImageBitmap(file); }
   catch (e) { src = await new Promise((ok, no) => { const i = new Image(); i.onload = () => ok(i); i.onerror = no; i.src = URL.createObjectURL(file); }); }
   const w = src.width || src.naturalWidth, h = src.height || src.naturalHeight, k = Math.min(1, max / Math.max(w, h));
   const c = document.createElement('canvas'); c.width = Math.round(w * k); c.height = Math.round(h * k);
   const x = c.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(src, 0, 0, c.width, c.height);
-  return canvasBlob(c);
+  return canvasBlob(c, limit);
 }
+// What is sent to be read must be small, so it travels fast on a weak connection, and must keep every page:
+// some bills write the freight on the second page. A small PDF goes as it is; a big one goes as small page pictures.
+const toReadJpeg = b => imageToJpeg(b, 1400, 300000);
+const SMALL_PDF = 400000;
 async function pdfToImages(file, maxPages = 3) {
   const lib = await getPdf();
   const pdf = await lib.getDocument({ data: await file.arrayBuffer() }).promise; const out = [];
@@ -276,9 +280,9 @@ const KEYS = ['bl', 'vessel', 'voyage', 'line', 'pol', 'pod', 'consignee', 'ship
 
 // Gemini is asked by the sheet, not by the phone: it works where Gemini is blocked, and the key never reaches the phone.
 const gemini = (parts, testKey) => store.read(parts, testKey);
-async function readBill(file, isPdf, images) {
+async function readBill(images, pdf) {
   const parts = [{ text: PROMPT }];
-  if (isPdf && file.size < 8e6) parts.push({ inline_data: { mime_type: 'application/pdf', data: await blobToB64(file) } });
+  if (pdf) parts.push({ inline_data: { mime_type: 'application/pdf', data: await blobToB64(pdf) } });
   else for (const im of images) parts.push({ inline_data: { mime_type: 'image/jpeg', data: await blobToB64(im) } });
   const txt = await gemini(parts);
   const m = txt.match(/\{[\s\S]*\}/); const v = m ? JSON.parse(m[0]) : {};
@@ -296,11 +300,19 @@ async function onFile(file) {
   const isPdf = file.type === 'application/pdf' || /\.pdf$/i.test(file.name);
   const busy = t => { $('#busyTxt').textContent = t; $('#busy').hidden = false; };
   const canRead = settings.hasKey && navigator.onLine;
-  // A PDF is sent to Gemini as it is, so the reading starts at once while its pages are being prepared.
-  const early = canRead && isPdf && file.size < 8e6 ? readBill(file, true, []).then(v => ({ v }), e => ({ e })) : null;
+  const wrap = p => p.then(v => ({ v }), e => ({ e }));
   try {
-    busy(early ? 'جارٍ قراءة البوليصة… انتظر قليلاً' : 'جارٍ تجهيز الملف…');
-    const images = isPdf ? await pdfToImages(file) : [await imageToJpeg(file)];
+    busy(canRead ? 'جارٍ قراءة البوليصة… انتظر قليلاً' : 'جارٍ تجهيز الملف…');
+    // The reading starts as soon as the first page is ready, while the other pages are prepared for the attachment.
+    let reading = null, images;
+    if (isPdf) {
+      if (canRead && file.size <= SMALL_PDF) reading = wrap(readBill(null, file)); // starts at once, while the pages are prepared
+      images = await pdfToImages(file);
+      if (canRead && !reading) reading = wrap(Promise.all(images.map(toReadJpeg)).then(readBill));
+    } else {
+      images = [await imageToJpeg(file)];
+      if (canRead) reading = wrap(toReadJpeg(images[0]).then(b => readBill([b])));
+    }
     const pages = await Promise.all(images.map(blobToURL));
     if (!still()) return;
     pendingPages = pages;
@@ -310,7 +322,7 @@ async function onFile(file) {
       if (!canRead) { $('#formHint').textContent = 'لا يوجد إنترنت الآن، لذلك لم تُقرأ البوليصة تلقائياً. اكتب رقم البوليصة على الأقل، ثم اضغط «حفظ».'; return; }
       busy('جارٍ قراءة البوليصة… انتظر قليلاً');
       let got;
-      if (early) { const r = await early; if (r.e) throw r.e; got = r.v; } else got = await readBill(file, isPdf, images);
+      const r = await reading; if (r.e) throw r.e; got = r.v;
       if (!still()) return;
       fillForm(got, true);
       $('#formHint').textContent = 'قرأ التطبيق البوليصة. راجع المعلومات، وصحّح أي خطأ، ثم اضغط «حفظ» في الأسفل.';
