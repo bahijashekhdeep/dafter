@@ -73,6 +73,9 @@ main{max-width:720px;margin:0 auto;padding:14px max(4vw,16px)}
 .tag{font-size:13px;padding:3px 10px;border-radius:999px;background:var(--blue-bg);white-space:nowrap}
 .tag.warn{background:var(--orange-bg);color:var(--orange);font-weight:700}
 .tag.ok{background:var(--green-bg);color:var(--green)}
+.clr{width:100%;min-height:48px;margin-top:2px;border-radius:10px;border:1.5px solid var(--green);background:var(--green-bg);color:var(--green);font-weight:700;font-size:16px;cursor:pointer}
+.cl{display:flex;justify-content:space-between;align-items:center;gap:10px;border-top:1px solid var(--line);padding:10px 0}
+.clb{display:flex;gap:6px;flex:none}.clb .btn{min-height:42px;padding:0 12px}
 .next{font-size:15px;background:var(--bg);border-radius:10px;padding:8px 10px;line-height:1.5}
 .next b{color:var(--link)}
 .foot{display:flex;justify-content:space-between;align-items:center;gap:8px;border-top:1px solid var(--line);padding-top:8px}
@@ -172,6 +175,7 @@ details.help ol{margin:0 0 12px}
 
 <main>
   <div id="banners"></div>
+  <section class="today" id="clean" hidden></section>
   <section class="today" id="today" hidden></section>
   <div class="search"><input id="q" type="search" placeholder="ابحث برقم البوليصة أو اسم الزبون أو الباخرة…" aria-label="بحث" autocomplete="off"></div>
   <div class="chips">
@@ -182,6 +186,7 @@ details.help ol{margin:0 0 12px}
     <button class="chip" data-f="collect" aria-pressed="false">ناولون عند الوصول</button>
     <button class="chip" data-f="nodo" aria-pressed="false">بلا إذن تسليم</button>
     <button class="chip" data-f="done" aria-pressed="false">تم استلامها</button>
+    <button class="chip" data-f="cleared" aria-pressed="false">تم التجريم</button>
     <button class="chip" data-f="all" aria-pressed="false">الكل</button>
   </div>
   <p class="note" id="count"></p>
@@ -304,6 +309,11 @@ details.help ol{margin:0 0 12px}
     <details class="help"><summary>ماذا لو أضفت البوليصة نفسها مرتين؟</summary><ol class="steps">
       <li>لا تُحفظ البوليصة مرتين. إذا كان رقمها محفوظاً من قبل، يخبرك التطبيق فوراً.</li>
       <li>اضغط «افتح البوليصة المحفوظة» لتراها، أو «إلغاء».</li></ol></details>
+    <details class="help"><summary>ماذا أفعل عندما تنتهي البوليصة؟</summary><ol class="steps">
+      <li>اضغط الزر الأخضر «✓ تم التجريم» أسفل البوليصة، ثم «نعم، انتهت».</li>
+      <li>تنتقل البوليصة إلى قسم «تم التجريم»، فلا تظهر مع البوالص الجارية.</li>
+      <li>بعد ٢٠ يوماً يسألك التطبيق في الأعلى: «احذفها» أو «أبقِها».</li>
+      <li>إذا ضغطت الزر بالخطأ: افتح قسم «تم التجريم» واضغط «تراجع».</li></ol></details>
     <details class="help"><summary>كيف أسجّل دفع الناولون أو إذن التسليم؟</summary><ol class="steps">
       <li>اضغط على البوليصة لفتحها.</li>
       <li>في قسم «الناولون» ضع علامة على «تم دفع الناولون».</li>

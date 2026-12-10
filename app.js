@@ -1,4 +1,4 @@
-const VERSION = '2.3.0';
+const VERSION = '2.4.0';
 const PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/';
 const DEFAULT_MODEL = 'gemini-flash-latest';
 
@@ -96,7 +96,11 @@ function sheetStore() {
 }
 
 /* ---------- filters ---------- */
-const open = b => b.delivery !== 'delivered';
+// «تم التجريم» is the very last step: the bill leaves every list except its own, and after 20 days the app offers to delete it.
+const open = b => b.delivery !== 'delivered' && !b.doneAt;
+const CLEAN_DAYS = 20;
+const addDays = n => { const d = new Date(); d.setDate(d.getDate() + n); return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' + pad(d.getDate()); };
+const dueClean = b => b.doneAt && -daysTo(b.doneAt) >= CLEAN_DAYS && (!b.keepUntil || daysTo(b.keepUntil) <= 0);
 const isStale = b => !b.lastTracked || -daysTo(b.lastTracked) > 2;
 const tests = {
   active: open,
@@ -106,11 +110,12 @@ const tests = {
   arrnodo: b => { const n = daysTo(b.eta); return open(b) && n !== null && n <= 0 && (b.delivery || 'none') === 'none'; },
   collect: b => open(b) && b.freight === 'collect' && !b.freightPaid,
   nodo: b => open(b) && (b.delivery || 'none') === 'none',
-  done: b => !open(b),
+  done: b => !open(b) && !b.doneAt,
+  cleared: b => !!b.doneAt,
   all: () => true,
 };
 const TITLES = { active: 'البوالص الجارية', stale: 'تحتاج إلى متابعة موعد الوصول', week: 'تصل خلال ٧ أيام', arrived: 'وصلت', arrnodo: 'وصلت ولم يصدر إذن التسليم',
-  collect: 'ناولون يُدفع عند الوصول ولم يُدفع بعد', nodo: 'لم يصدر إذن التسليم', done: 'تم استلامها', all: 'كل البوالص' };
+  collect: 'ناولون يُدفع عند الوصول ولم يُدفع بعد', nodo: 'لم يصدر إذن التسليم', done: 'تم استلامها', cleared: 'تم التجريم', all: 'كل البوالص' };
 
 /* ---------- guidance ---------- */
 const amountTxt = b => b.freightAmount ? ' (' + b.freightAmount + ' ' + (b.currency || '') + ')' : '';
@@ -142,13 +147,20 @@ function renderToday() {
     : '<p class="calm">لا يوجد شيء عاجل اليوم. كل شيء على ما يرام ✓</p>');
 }
 
+function renderClean() {
+  const box = $('#clean'), due = bills.filter(dueClean);
+  box.hidden = !due.length; if (!due.length) return;
+  box.innerHTML = '<h2>بوالص انتهت منذ ' + CLEAN_DAYS + ' يوماً</h2><p class="note">هل تريد حذفها؟ إن احتجت إليها بعد، اضغط «أبقِها».</p>'
+    + due.map(b => `<div class="cl"><div><b class="ltr">${esc(b.bl)}</b><div class="who">${esc(b.consignee || '—')}</div></div><div class="clb"><button class="btn danger" data-cdel="${esc(b.id)}">احذفها</button><button class="btn ghost" data-keep="${esc(b.id)}">أبقِها</button></div></div>`).join('');
+}
+
 /* ---------- list ---------- */
 function render() {
   $('#s-week').textContent = bills.filter(tests.week).length;
   $('#s-collect').textContent = bills.filter(tests.collect).length;
   $('#s-nodo').textContent = bills.filter(tests.nodo).length;
   $$('[data-f]').forEach(b => b.setAttribute('aria-pressed', b.dataset.f === filter));
-  renderToday();
+  renderToday(); renderClean();
   const q = $('#q').value.trim().toLowerCase();
   let rows = q ? bills.filter(b => ['bl', 'vessel', 'consignee', 'shipper', 'containers', 'goods', 'line', 'notes', 'voyage', 'phone'].some(k => String(b[k] || '').toLowerCase().includes(q)))
     : bills.filter(tests[filter]);
@@ -162,7 +174,8 @@ function render() {
   }
   $('#list').innerHTML = rows.map(b => {
     const n = daysTo(b.eta); let cls = '', big = '—', small = 'بلا تاريخ';
-    if (!open(b)) { cls = 'in'; big = '✓'; small = 'تم الاستلام'; }
+    if (b.doneAt) { cls = 'in'; big = '✓'; small = 'تم التجريم'; }
+    else if (!open(b)) { cls = 'in'; big = '✓'; small = 'تم الاستلام'; }
     else if (n !== null) {
       small = fmtD(b.eta);
       if (n < 0) { cls = 'in'; big = 'وصلت'; small = 'منذ ' + days(-n); }
@@ -178,7 +191,9 @@ function render() {
     const seen = ago === null ? '<span class="seen old">لم تُتابَع بعد</span>' : ago <= 0 ? '<span class="seen">آخر متابعة: اليوم</span>'
       : `<span class="seen${ago > 2 ? ' old' : ''}">آخر متابعة: ${ago === 1 ? 'أمس' : 'منذ ' + days(ago)}</span>`;
     const c = carrierOf(b), ns = nextStep(b);
-    const foot = open(b) ? `<div class="foot">${seen}<button class="trk" data-trk="${esc(b.id)}">متابعة${c ? ' ' + esc(c.n) : ''}</button></div>` : '';
+    const foot = (open(b) ? `<div class="foot">${seen}<button class="trk" data-trk="${esc(b.id)}">متابعة${c ? ' ' + esc(c.n) : ''}</button></div>` : '')
+      + (b.doneAt ? `<div class="foot"><span class="seen">تم التجريم يوم ${esc(fmtD(b.doneAt))}</span><button class="trk" data-undo="${esc(b.id)}">تراجع</button></div>`
+        : `<button class="clr" data-clr="${esc(b.id)}">✓ تم التجريم</button>`);
     return `<div class="bill" role="button" tabindex="0" data-id="${esc(b.id)}"><div class="top"><div><div class="bl">${esc(b.bl || 'بلا رقم')}</div><div class="who">${esc(b.consignee || '—')}${b.vessel ? ' · الباخرة ' + esc(b.vessel) : ''}</div></div><div class="eta ${cls}"><b>${esc(big)}</b>${esc(small)}</div></div><div class="tags">${fr}${dl}${b.qty ? '<span class="tag">' + esc(b.qty) + '</span>' : ''}${b.fileId ? '<span class="tag">مرفق</span>' : ''}</div>${ns ? `<div class="next"><b>الخطوة التالية:</b> ${esc(ns)}</div>` : ''}${foot}</div>`;
   }).join('');
 }
@@ -445,6 +460,12 @@ $('#tClose').onclick = () => hide('#trk');
 /* ---------- list events ---------- */
 $('#list').addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.classList.contains('bill')) e.target.click(); });
 $('#list').addEventListener('click', e => {
+  const byId = el => bills.find(x => x.id === el.dataset.clr || x.id === el.dataset.undo);
+  const cl = e.target.closest('[data-clr]');
+  if (cl) { const b = byId(cl); if (b) ask('هل انتهى العمل على هذه البوليصة؟', 'رقمها ⁦' + b.bl + '⁩. ستنتقل إلى قسم «تم التجريم».', 'نعم، انتهت', 'لا', false,
+    () => { store.put(Object.assign({}, b, { doneAt: todayStr(), keepUntil: '', updatedAt: Date.now() })); toast('نُقلت البوليصة إلى «تم التجريم» ✓'); }); return; }
+  const un = e.target.closest('[data-undo]');
+  if (un) { const b = byId(un); if (b) { store.put(Object.assign({}, b, { doneAt: '', keepUntil: '', updatedAt: Date.now() })); toast('أُعيدت البوليصة إلى البوالص الجارية'); } return; }
   const t = e.target.closest('[data-trk]');
   if (t) { const b = bills.find(x => x.id === t.dataset.trk); if (b) openTrk(b); return; }
   const c = e.target.closest('.bill'); if (!c) return;
@@ -452,6 +473,13 @@ $('#list').addEventListener('click', e => {
 });
 const setFilter = f => { filter = f; $('#q').value = ''; render(); $('#count').scrollIntoView({ behavior: 'smooth', block: 'start' }); };
 $$('[data-f]').forEach(b => b.addEventListener('click', () => { filter = b.dataset.f; $('#q').value = ''; render(); if (b.classList.contains('stat')) $('#count').scrollIntoView({ behavior: 'smooth' }); }));
+$('#clean').addEventListener('click', e => {
+  const d = e.target.closest('[data-cdel]'), k = e.target.closest('[data-keep]');
+  const b = bills.find(x => x.id === (d || k || {}).dataset?.[d ? 'cdel' : 'keep']); if (!b) return;
+  if (k) { store.put(Object.assign({}, b, { keepUntil: addDays(CLEAN_DAYS), updatedAt: Date.now() })); toast('حسناً، سنذكّرك بها بعد ' + CLEAN_DAYS + ' يوماً'); return; }
+  ask('هل تريد حذف البوليصة ⁦' + b.bl + '⁩ نهائياً؟', 'لن تعود بعد الحذف، ولا صورتها.', 'نعم، احذف', 'لا', true,
+    () => { if (b.fileId) store.delFile(b.fileId); store.del(b.id); toast('تم حذف البوليصة'); });
+});
 $('#today').addEventListener('click', e => { const t = e.target.closest('[data-todo]'); if (t) setFilter(t.dataset.todo); });
 $('#q').addEventListener('input', render);
 $('#upBtn').onclick = () => $('#file').click();
