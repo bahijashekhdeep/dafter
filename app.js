@@ -1,4 +1,4 @@
-const VERSION = '2.1.1';
+const VERSION = '2.1.2';
 const PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/';
 const DEFAULT_MODEL = 'gemini-flash-latest';
 
@@ -247,7 +247,7 @@ async function readBill(file, isPdf, images) {
   const m = txt.match(/\{[\s\S]*\}/); const v = m ? JSON.parse(m[0]) : {};
   const o = {}; for (const k of KEYS) { const x = v[k]; o[k] = x == null ? '' : String(x).trim(); }
   if (!/^\d{4}-\d{2}-\d{2}$/.test(o.eta)) o.eta = '';
-  if (!['prepaid', 'collect'].includes(o.freight)) o.freight = '';
+  o.freight = o.freight.toLowerCase(); if (!['prepaid', 'collect'].includes(o.freight)) o.freight = '';
   return o;
 }
 
