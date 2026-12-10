@@ -1,5 +1,5 @@
 // Offline support: the app shell is cached, so the app opens without internet.
-const CACHE = 'dafter-v2.0.0';
+const CACHE = 'dafter-v2.1.1';
 const SHELL = ['./', 'index.html', 'app.js', 'manifest.webmanifest',
   'icons/icon-192.png', 'icons/icon-512.png', 'icons/apple-touch-icon.png',
   'fonts/Tajawal-Regular.ttf', 'fonts/Tajawal-Bold.ttf', 'fonts/Tajawal-ExtraBold.ttf'];
@@ -13,6 +13,20 @@ self.addEventListener('activate', e => {
 });
 self.addEventListener('fetch', e => {
   const req = e.request;
+  // "Share" from WhatsApp or the Files app: keep the shared file, then open the app, which reads it.
+  if (req.method === 'POST' && new URL(req.url).pathname.endsWith('/share')) {
+    e.respondWith((async () => {
+      try {
+        const f = (await req.formData()).get('file');
+        if (f && f.size) {
+          const c = await caches.open('dafter-share');
+          await c.put('shared-file', new Response(f, { headers: { 'content-type': f.type || 'application/octet-stream', 'x-name': encodeURIComponent(f.name || 'bill') } }));
+        }
+      } catch (err) { }
+      return Response.redirect('./?shared=1', 303);
+    })());
+    return;
+  }
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin === self.location.origin) {

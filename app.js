@@ -1,4 +1,4 @@
-const VERSION = '2.0.0';
+const VERSION = '2.1.1';
 const PDFJS = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/2.16.105/';
 const DEFAULT_MODEL = 'gemini-flash-latest';
 
@@ -84,7 +84,9 @@ function sheetStore() {
   s.getFile = ids => run('api_getFile', ids);
   s.delFile = ids => { if (ids) enqueue('api_delFile', ids); };
   s.getSettings = () => settingsReady;
-  s.setSettings = v => { lsSet('dafter-settings', JSON.stringify(v)); enqueue('api_setSettings', clean(v)); };
+  s.setSettings = v => { v = clean(v); delete v.geminiKey; lsSet('dafter-settings', JSON.stringify(v)); enqueue('api_setSettings', v); };
+  s.setKey = key => run('api_setKey', key);
+  s.read = (parts, testKey) => run('api_read', parts, testKey || '');
   return s;
 }
 
@@ -235,20 +237,11 @@ const PROMPT = `هذه بوليصة شحن بحري (Bill of Lading)، قد تك
 قواعد: FREIGHT PREPAID = prepaid، FREIGHT COLLECT أو PAYABLE AT DESTINATION = collect. لا تخترع أي قيمة غير مكتوبة، اترك الحقل "". اكتب الأسماء كما هي مكتوبة.`;
 const KEYS = ['bl', 'vessel', 'voyage', 'line', 'pol', 'pod', 'consignee', 'shipper', 'qty', 'containers', 'goods', 'eta', 'freight', 'freightAmount', 'currency'];
 
-async function gemini(parts) {
-  const model = (settings.model || DEFAULT_MODEL).trim();
-  const r = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': settings.geminiKey.trim() },
-    body: JSON.stringify({ contents: [{ role: 'user', parts }], generationConfig: { responseMimeType: 'application/json', temperature: 0 } }),
-  });
-  const j = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error((j.error && j.error.message) || ('HTTP ' + r.status));
-  const c = j.candidates && j.candidates[0];
-  return ((c && c.content && c.content.parts) || []).map(p => p.text || '').join('');
-}
+// Gemini is asked by the sheet, not by the phone: it works where Gemini is blocked, and the key never reaches the phone.
+const gemini = (parts, testKey) => store.read(parts, testKey);
 async function readBill(file, isPdf, images) {
   const parts = [{ text: PROMPT }];
-  if (isPdf && file.size < 15e6) parts.push({ inline_data: { mime_type: 'application/pdf', data: await blobToB64(file) } });
+  if (isPdf && file.size < 8e6) parts.push({ inline_data: { mime_type: 'application/pdf', data: await blobToB64(file) } });
   else for (const im of images) parts.push({ inline_data: { mime_type: 'image/jpeg', data: await blobToB64(im) } });
   const txt = await gemini(parts);
   const m = txt.match(/\{[\s\S]*\}/); const v = m ? JSON.parse(m[0]) : {};
@@ -270,7 +263,7 @@ async function onFile(file) {
     pendingPages = await Promise.all(images.map(blobToURL));
     if (editing.fileId && editing.fileId !== 'new' && !editing._oldFile) editing._oldFile = editing.fileId;
     editing.fileId = 'new'; editing.filePages = pendingPages.length; showFile();
-    if (settings.geminiKey) {
+    if (settings.hasKey) {
       if (!navigator.onLine) { $('#formHint').textContent = 'لا يوجد إنترنت الآن، لذلك لم تُقرأ البوليصة تلقائياً. اكتب رقم البوليصة على الأقل، ثم اضغط «حفظ».'; return; }
       busy('جارٍ قراءة البوليصة… انتظر قليلاً');
       const got = await readBill(file, isPdf, images);
@@ -448,7 +441,7 @@ $('#setBtn').onclick = () => {
   $('#sName').value = userName();
   $('#sEmail').value = settings.email || '';
   $('#openSheet').hidden = !store.sheetUrl;
-  $('#gKey').value = settings.geminiKey || ''; $('#gModel').value = settings.model || DEFAULT_MODEL;
+  $('#gKey').value = ''; $('#gKey').placeholder = settings.hasKey ? 'المفتاح محفوظ ✓' : 'AIza…'; $('#gModel').value = settings.model || DEFAULT_MODEL;
   $('#ver').textContent = 'الإصدار ' + VERSION; renderFontSeg(); renderInstall(); show('#settings');
 };
 $('#sClose').onclick = () => {
@@ -466,14 +459,22 @@ $('#fontSeg').addEventListener('click', e => {
   settings = Object.assign({}, settings, { font: b.dataset.v }); store.setSettings(settings); lsSet('dafter-font', b.dataset.v); applyFont(); renderFontSeg();
 });
 $('#openSheet').onclick = () => window.open(store.sheetUrl, '_blank');
-$('#gSave').onclick = async () => { settings = Object.assign({}, settings, { geminiKey: $('#gKey').value.trim(), model: $('#gModel').value.trim() || DEFAULT_MODEL }); await store.setSettings(settings); toast('تم حفظ المفتاح ✓'); };
+$('#gSave').onclick = async () => {
+  const key = $('#gKey').value.trim(), model = $('#gModel').value.trim() || DEFAULT_MODEL;
+  if (model !== (settings.model || DEFAULT_MODEL)) { settings = Object.assign({}, settings, { model }); store.setSettings(settings); }
+  if (!key) { toast(settings.hasKey ? 'المفتاح محفوظ من قبل ✓' : 'الصق المفتاح أولاً'); return; }
+  $('#gSave').disabled = true;
+  try { await store.setKey(key); settings = Object.assign({}, settings, { hasKey: true }); lsSet('dafter-settings', JSON.stringify(settings)); $('#gKey').value = ''; $('#gKey').placeholder = 'المفتاح محفوظ ✓'; toast('تم حفظ المفتاح ✓'); }
+  catch (e) { toast(navigator.onLine ? 'لم يُحفظ المفتاح: ' + String(e.message).slice(0, 80) : 'لا يوجد إنترنت الآن. جرّب بعد قليل.'); }
+  finally { $('#gSave').disabled = false; }
+};
 $('#gTest').onclick = async () => {
-  const old = settings; settings = Object.assign({}, settings, { geminiKey: $('#gKey').value.trim(), model: $('#gModel').value.trim() || DEFAULT_MODEL });
-  if (!settings.geminiKey) { toast('اكتب المفتاح أولاً'); settings = old; return; }
+  const key = $('#gKey').value.trim();
+  if (!key && !settings.hasKey) { toast('الصق المفتاح أولاً'); return; }
   $('#gTest').disabled = true; $('#gTest').textContent = 'جارٍ التجربة…';
-  try { await gemini([{ text: 'Reply with JSON {"ok":true}' }]); toast('المفتاح يعمل ✓ اضغط «حفظ المفتاح»'); }
+  try { await gemini([{ text: 'Reply with JSON {"ok":true}' }], key); toast(key ? 'المفتاح يعمل ✓ اضغط «حفظ المفتاح»' : 'المفتاح المحفوظ يعمل ✓'); }
   catch (e) { toast('المفتاح لا يعمل: ' + String(e.message).slice(0, 90)); }
-  finally { settings = old; $('#gTest').disabled = false; $('#gTest').textContent = 'تجربة المفتاح'; }
+  finally { $('#gTest').disabled = false; $('#gTest').textContent = 'تجربة المفتاح'; }
 };
 /* ---------- install ---------- */
 let deferredInstall = null;
@@ -495,6 +496,20 @@ function banners() {
 }
 $('#banners').addEventListener('click', e => { if (e.target.dataset.x === 'install') { lsSet('dafter-install-x', '1'); banners(); } });
 
+/* ---------- a file shared from WhatsApp ---------- */
+// The service worker keeps the shared PDF or photo; here it opens in the add form and is read at once.
+async function openShared() {
+  if (new URLSearchParams(location.search).get('shared') !== '1') return;
+  history.replaceState(null, '', location.pathname);
+  try {
+    const c = await caches.open('dafter-share'); const r = await c.match('shared-file');
+    if (!r) { toast('لم يصل الملف. افتحه في واتساب، ثم اضغط «مشاركة» مرة أخرى.'); return; }
+    const blob = await r.blob(); await c.delete('shared-file');
+    const name = decodeURIComponent(r.headers.get('x-name') || 'bill');
+    onFile(new File([blob], name, { type: blob.type || (/.pdf$/i.test(name) ? 'application/pdf' : 'image/jpeg') }));
+  } catch (e) { console.error(e); toast('لم يُفتح الملف. اضغط «إضافة بوليصة» واختره.'); }
+}
+
 /* ---------- start ---------- */
 // true once the wrong-link screen has replaced the app
 const gone = () => !document.getElementById('app');
@@ -513,5 +528,6 @@ function badLink() {
     if (gone()) return;
     settings = s || {}; lsSet('dafter-settings', JSON.stringify(settings)); applyFont(); lsSet('dafter-font', settings.font || 'normal'); renderHello(); render();
     if (!userName()) askName();
+    openShared();
   });
 })();
